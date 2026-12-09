@@ -8,6 +8,8 @@ services:
     environment:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:?Variable not set}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:?Variable not set}
+    ports:
+      - "127.0.0.1:8333:8333"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8333/healthz"]
       interval: 10s

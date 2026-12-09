@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
+    "boto3>=1.44.21",
     "fastapi>=0.166.0",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
@@ -17,3 +18,10 @@ backend = "backend:main"
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3]>=1.44.21",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+]

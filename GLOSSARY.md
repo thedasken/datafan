@@ -54,7 +54,7 @@ Projection orientée consommateur d'un ensemble de Golden Records, destinée à 
 _À éviter_ : vue, extraction
 
 **Snapshot brut** :
-Copie immuable et complète des données telles que reçues d'un système source lors d'une ingestion, stockée dans la couche Bronze.
+Copie complète des données telles que reçues d'un **Système source** lors d'une ingestion, stockée dans la couche **Bronze**. Pour le MVP, DATA FAN garantit que les ingestions ultérieures préservent son contenu et sa provenance (source et date d'ingestion). [ADR 0003](docs/adr/0003-immutabilite-applicative-snapshots-bruts.md)
 _À éviter_ : snapshot (seul, sans qualificatif)
 
 **Application cliente** :
