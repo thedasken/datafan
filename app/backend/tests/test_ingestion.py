@@ -10,10 +10,11 @@ from uuid import uuid4
 
 import boto3
 import pytest
-from backend import ingestion
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from mypy_boto3_s3 import S3Client
+
+from backend import ingestion
 
 
 @pytest.fixture

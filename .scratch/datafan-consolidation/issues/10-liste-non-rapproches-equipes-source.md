@@ -1,5 +1,7 @@
 # 10 : Liste des enregistrements non rapprochés pour les équipes source
 
+**Labels:** post-mvp
+
 **What to build :** Les équipes source peuvent consulter la liste des enregistrements non rapprochés, pour corriger la donnée dans leur système source. Ils ne corrigent jamais la donnée dans DATA FAN.
 
 **Blocked by :**

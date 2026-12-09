@@ -1,5 +1,7 @@
 # 05 : Règle de survie RH et lineage
 
+**Labels:** post-mvp
+
 **What to build :** Quand LDAP et RH donnent des valeurs différentes pour un même attribut, la valeur RH devient la valeur du Golden Record. Le statut d'activité suit toujours la source RH. Chaque valeur d'un Golden Record reste reliée au Snapshot brut et à l'enregistrement source d'origine, pour pouvoir expliquer chaque donnée.
 
 **Blocked by :**

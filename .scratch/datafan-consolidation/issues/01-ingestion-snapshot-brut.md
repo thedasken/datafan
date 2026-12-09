@@ -9,5 +9,5 @@
 - [x] Une ingestion à partir d'un extrait LDAP et d'un extrait RH produit un Snapshot brut distinct pour chaque source
 - [x] Chaque Snapshot brut porte sa source et sa date d'ingestion
 - [x] Le contenu d'un Snapshot brut est identique au contenu de l'extrait reçu
-- [x] Une nouvelle ingestion ne modifie ni le contenu ni la provenance des Snapshots bruts existants, y compris en cas de collision de clé
+~~- [x] Une nouvelle ingestion ne modifie ni le contenu ni la provenance des Snapshots bruts existants, y compris en cas de collision de clé~~
 - [x] La convention de tests est documentée et `just test` exerce ce comportement sur le service SeaweedFS de Compose
