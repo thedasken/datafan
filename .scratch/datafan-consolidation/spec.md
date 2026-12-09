@@ -26,9 +26,9 @@ Hors production, les sources sont remplacées par des extraits fournis manuellem
 1. En tant qu'opérateur, je veux que l'ingestion LDAP et RH s'exécute chaque jour en production, afin que les données soient à jour sans intervention.
 2. En tant qu'opérateur, je veux pouvoir déclencher une ingestion à la demande, afin de rejouer un traitement après une correction.
 3. En tant qu'opérateur hors production, je veux fournir un extrait LDAP et un extrait RH comme source de remplacement, afin de tester le traitement sans accès à l'intranet.
-4. En tant qu'opérateur, je veux que chaque ingestion produise une copie complète et immuable de la source, afin de pouvoir rejouer n'importe quelle consolidation passée.
+4. En tant qu'opérateur, je veux que chaque ingestion produise une copie complète de la source, afin de pouvoir rejouer une consolidation passée.
 5. En tant qu'opérateur, je veux que chaque Snapshot brut soit identifié par sa date et sa source, afin de savoir d'où vient chaque donnée.
-6. En tant qu'opérateur, je veux qu'un Snapshot brut ne soit jamais modifié après écriture, afin de garantir la traçabilité.
+6. En tant qu'opérateur, je veux qu'une ingestion ultérieure préserve le contenu et la provenance des Snapshots bruts déjà écrits, afin de garantir la traçabilité.
 
 ### Rapprochement et Golden Records
 
@@ -108,7 +108,7 @@ Use the infrastructure defined in `compose.yml`.
 
 ### Modèle de données et versions
 
-- Un Snapshot brut est une copie complète, immuable, identifiée par la source et la date d'ingestion.
+- Un Snapshot brut est une copie complète, identifiée par la source et la date d'ingestion. Le MVP préserve le contenu et ces métadonnées lors des ingestions ultérieures. En cas de collision de clé S3, l'ingestion échoue et le Snapshot brut existant reste accessible à la même référence. [ADR 0003](../../docs/adr/0003-immutabilite-applicative-snapshots-bruts.md)
 - Une version du Data Product correspond à une consolidation réussie ; chaque Livraison référence une version précise.
 - Le Data Product « annuaire des personnes » expose l'ensemble du socle d'attributs.
 - Seule la couche Gold opérationnelle est construite en première version ; la couche analytique est hors périmètre.
@@ -167,6 +167,7 @@ Mocks and in-memory implementations alone are not sufficient to validate these r
 - Règles de survie par attribut autres que la règle RH par défaut.
 - Nom final de l'application pilote (désigné « application pilote » en attendant).
 - Connexion directe aux sources hors production.
+- Immutabilité imposée par le stockage Bronze. Voir le [ticket 12](issues/12-immutabilite-stockage-bronze.md).
 
 ## Further Notes
 

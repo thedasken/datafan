@@ -20,7 +20,7 @@ flowchart TD
     SOURCES -->|Ingestion| BRONZE
 
     subgraph STORAGE["SeaweedFS — S3 Storage"]
-        BRONZE["BRONZE<br/>Raw Source Data<br/>Immutable Snapshots"]
+        BRONZE["BRONZE<br/>Raw Source Snapshots"]
     end
 
     BRONZE -->|Parsing / Validation| NORMALIZED
@@ -57,7 +57,7 @@ DATA FAN is a Master Data Management (MDM) platform that consolidates data from 
 
 It follows a Medallion Architecture:
 
-**Bronze (SeaweedFS):** Stores immutable raw source data for traceability and reprocessing.
+**Bronze (SeaweedFS):** Stores complete raw source snapshots for traceability and reprocessing. For the MVP, ingestion uses conditional S3 creates to preserve the content and provenance of previously written snapshots, including on key collisions. Direct writes with sufficient storage permissions remain possible. Storage-enforced immutability is deferred. [ADR 0003](adr/0003-immutabilite-applicative-snapshots-bruts.md)
 
 **Silver (PostgreSQL):** Normalizes source data and builds canonical Golden Records through identity resolution, matching, and survivorship rules.
 

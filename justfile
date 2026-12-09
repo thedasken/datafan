@@ -1,3 +1,5 @@
+set dotenv-load
+
 default:
     @just --list
 
@@ -26,6 +28,14 @@ restart *services:
 
 psql:
     docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+
+[positional-arguments]
+ingest bucket ldap rh:
+    uv run --project app/backend --locked --no-dev python -m backend.ingestion --bucket "$1" -- "$2" "$3"
+
+[positional-arguments]
+test *args:
+    uv run --directory app/backend --locked pytest "$@"
 
 reset:
     ./scripts/reset.sh

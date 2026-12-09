@@ -47,6 +47,39 @@ Quelques commandes utiles :
 | `just psql` | Ouvre un shell `psql` sur la base applicative |
 | `just generate-secrets` | Génère des secrets locaux à recopier dans `.env` |
 
+## Ingestion Bronze hors production
+
+Créez une fois un bucket Bronze dans SeaweedFS via son API S3, avec les
+identifiants de `.env`. Passez ensuite son nom et les chemins des deux extraits
+à la commande d’ingestion Python (via `uv`).
+
+```bash
+just up
+just ingest datafan-bronze ./extraits/ldap.ldif ./extraits/rh.csv
+```
+
+La commande affiche les références `s3://` des Snapshots bruts au fur et à
+mesure de leur écriture. Chaque objet conserve les octets de l’extrait, sa
+source et la date d’ingestion en UTC. En cas d’échec, la commande retourne un
+code non nul et indique sur stderr l’étape en échec et le nombre d’écritures
+confirmées. Les objets déjà écrits sont conservés.
+
+Depuis l’hôte, la commande utilise `http://127.0.0.1:8333`. Pour une exécution
+sur le réseau Compose, définissez `DATAFAN_S3_ENDPOINT=http://s3:8333`.
+
+## Tests du backend
+
+Les tests `pytest` dans `app/backend/tests/` exercent le point d’entrée
+opérateur et vérifient les Snapshots bruts via l’API S3. Utilisez des extraits
+synthétiques et des buckets de test isolés dans le SeaweedFS de Compose. La
+suite crée et supprime ses propres buckets.
+
+```bash
+just up
+just test
+just test tests/test_ingestion.py
+```
+
 ## Auteurs
 
 - [@thedasken](https://www.github.com/thedasken)
