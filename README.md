@@ -15,7 +15,7 @@ Projet de Master Data Management (MDM) visant à centraliser les données issues
 Cloner le projet
 
 ```bash
-git clone https://github.com/thedasken/xxx.git
+git clone https://github.com/thedasken/datafan.git
 cd datafan
 ```
 
