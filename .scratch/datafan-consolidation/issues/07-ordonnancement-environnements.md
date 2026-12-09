@@ -1,5 +1,7 @@
 # 07 : Ordonnancement et environnements
 
+**Labels:** post-mvp
+
 **What to build :** En production, l'ingestion LDAP et RH se lance chaque jour, et une consolidation se lance après chaque ingestion réussie. L'opérateur peut déclencher un rejeu à la demande. Hors production, l'ingestion se fait à partir d'extraits fournis manuellement, en suivant le même chemin de traitement que la production.
 
 **Blocked by :**

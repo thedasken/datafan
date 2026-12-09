@@ -1,3 +1,5 @@
+MVP : prouver la faisabilité. Pas de robustesse de production avant le ticket 09.
+
 Status: ready-for-agent
 
 # Spec : Consolidation MDM des personnes et livraison de Data Products

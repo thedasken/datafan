@@ -1,5 +1,7 @@
 # 04 : Enregistrements non rapprochés
 
+**Labels:** post-mvp
+
 **What to build :** Un enregistrement source sans identifiant commun avec l'autre source est marqué « non rapproché ». Il ne produit aucun Golden Record. La consolidation liste ces enregistrements dans son résultat, pour qu'ils soient signalés aux équipes source.
 
 **Blocked by :**

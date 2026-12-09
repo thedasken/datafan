@@ -1,5 +1,7 @@
 # 03 : Contrôles qualité bloquants
 
+**Labels:** post-mvp
+
 **What to build :** Avant toute publication, la consolidation vérifie trois contrôles bloquants : l'identifiant commun est présent et unique dans chaque source, le nom et le prénom ne sont pas vides, et l'adresse e-mail a un format valide. Si un contrôle échoue, aucune nouvelle version n'est publiée, la version précédente reste disponible, et le résultat liste les contrôles en échec.
 
 **Blocked by :**

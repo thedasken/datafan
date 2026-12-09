@@ -1,5 +1,7 @@
 # 06 : Archivage des personnes absentes et historique
 
+**Labels:** post-mvp
+
 **What to build :** Une personne qui disparaît d'une source est archivée (inactive) et n'est jamais supprimée. L'historique des changements d'un Golden Record est conservé, pour savoir ce qu'il valait à une date donnée.
 
 **Blocked by :**
