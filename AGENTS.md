@@ -18,6 +18,10 @@ Use the existing infrastructure defined in `compose.yml`.
 
 Do not substitute infrastructure components without explicit approval.
 
+## Implementation
+
+A ticket is done when `just verify` passes. Launch it and iterate autonomously until it passes before going back to me.
+
 ## Agent skills
 
 ### Issue tracker

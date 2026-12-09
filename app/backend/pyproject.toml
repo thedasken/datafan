@@ -24,4 +24,11 @@ dev = [
     "boto3-stubs[s3]>=1.44.21",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PT", "RUF"]
+
+[tool.mypy]
+strict = true

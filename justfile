@@ -39,3 +39,9 @@ test *args:
 
 reset:
     ./scripts/reset.sh
+
+verify: up
+    uv run --directory app/backend --locked ruff format --check .
+    uv run --directory app/backend --locked ruff check .
+    uv run --directory app/backend --locked mypy src tests
+    just test
