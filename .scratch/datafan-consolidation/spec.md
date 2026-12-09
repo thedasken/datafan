@@ -69,13 +69,20 @@ Hors production, les sources sont remplacées par des extraits fournis manuellem
 32. En tant qu'administrateur DATA FAN, je veux accorder un droit explicite sur un Data Product à une personne, afin de contrôler qui télécharge quoi.
 33. En tant qu'administrateur DATA FAN, je veux retirer un droit et voir ce retrait prendre effet immédiatement, afin de révoquer un accès sans délai.
 34. En tant que personne non autorisée sur un Data Product, je ne dois pas pouvoir télécharger de Livraison de ce Data Product, afin de respecter les droits.
+35. En tant qu'administrateur DATA FAN, je veux désactiver un compte sans le supprimer, afin de bloquer l'accès d'une personne qui quitte l'organisation tout en conservant l'historique.
+36. En tant qu'administrateur DATA FAN, je veux réactiver un compte désactivé, afin de rétablir l'accès sans refaire l'attribution des droits.
+37. En tant qu'administrateur DATA FAN, je veux réinitialiser le mot de passe d'un utilisateur, afin de lui redonner accès après un oubli.
+38. En tant qu'administrateur DATA FAN, je veux consulter la liste des comptes et rechercher un compte, afin de retrouver rapidement une personne.
+39. En tant qu'administrateur DATA FAN, je veux consulter le journal des actions d'administration, afin de savoir qui a créé, modifié ou retiré un accès et quand.
+40. En tant que personne, je veux devoir changer mon mot de passe temporaire à ma première connexion, afin que seul moi connaisse mon mot de passe.
+41. En tant que personne, je veux que ma session expire après une période d'inactivité, afin de protéger mon accès sur un poste partagé.
 
 ## Implementation Decisions
 
 ### Modules et seams
 
 - **Module de consolidation** (seam 1) : point d'entrée unique qui reçoit des Snapshots bruts et produit soit une nouvelle version du Data Product, soit un échec qui laisse la version précédente disponible. Il porte le rapprochement, la règle de survie, l'archivage, les contrôles qualité et le lineage.
-- **Module d'accès aux Livraisons** (seam 2) : interface HTTP authentifiée qui liste les Data Products accessibles à une personne et fournit une Livraison d'une version donnée. Il vérifie le droit explicite avant toute livraison.
+- **Module d'accès aux Livraisons** (seam 2) : interface HTTP authentifiée, consommée par l'interface web de l'Application cliente, qui liste les Data Products accessibles à une personne et fournit une Livraison d'une version donnée. Il vérifie le droit explicite avant toute livraison. Les opérations d'administration (comptes, droits, journal) passent par la même interface HTTP authentifiée, avec un contrôle de rôle administrateur.
 - Ces deux modules sont les seuls seams ; l'ingestion et le stockage sont des étapes internes du pipeline, déclenchées par un ordonnanceur.
 
 ### Règles de consolidation
@@ -100,7 +107,17 @@ Hors production, les sources sont remplacées par des extraits fournis manuellem
 
 - Authentification propre à l'Application cliente (ADR 0001) ; LDAP n'est pas utilisé pour l'authentification tant qu'il n'est pas accessible depuis l'environnement concerné.
 - Les comptes sont créés par un Administrateur DATA FAN ; il n'existe pas d'auto-inscription.
-- Un droit est accordé explicitement, par Data Product, à une personne authentifiée. Son retrait prend effet immédiatement.
+- Un compte est indépendant d'une Personne du Golden Record : il n'existe pas de liaison obligatoire. Son identifiant de connexion est l'adresse e-mail, unique dans le système ; une adresse déjà utilisée est refusée.
+- Le premier Administrateur DATA FAN est créé par une commande d'opérateur, hors interface web. Les administrateurs suivants sont créés depuis l'interface par un administrateur existant.
+- Le rôle administrateur est séparé du droit de téléchargement : un administrateur n'a aucun accès implicite aux Data Products.
+- Un administrateur ne peut pas désactiver son propre compte ; le système refuse de désactiver le dernier administrateur actif.
+- Mot de passe : l'administrateur fixe un mot de passe initial temporaire, changé obligatoirement à la première connexion. Tant qu'il ne l'est pas, la personne peut seulement changer son mot de passe. Un administrateur peut réinitialiser le mot de passe avec le même mode temporaire. Politique : 12 caractères minimum, sans règle de composition ni de renouvellement.
+- 5 échecs de connexion consécutifs entraînent un blocage temporaire de 15 minutes. Une session expire après 30 minutes d'inactivité.
+- Un droit est accordé explicitement, par Data Product, à une personne authentifiée. Un droit ne peut être accordé que sur un Data Product ayant au moins une version publiée. L'attribution se fait un droit à la fois. Un droit donne accès à toutes les versions du Data Product.
+- Son retrait prend effet immédiatement : les droits et l'état du compte sont vérifiés à chaque requête côté serveur, sans attendre l'expiration de la session.
+- Désactivation : un compte se désactive sans être supprimé, et bloque l'accès dès la requête suivante. La désactivation conserve les droits ; la réactivation rétablit l'accès sans nouvelle attribution.
+- Administration : quatre écrans dans l'interface web, réservés aux administrateurs : liste des comptes avec recherche, création de compte, gestion des droits par compte, consultation du journal.
+- Journal des actions d'administration : chaque entrée contient le type d'action, l'administrateur, la cible (compte ou couple personne / Data Product) et la date et l'heure, sans valeur de mot de passe. Le journal est en lecture seule, consulté par les administrateurs uniquement ; aucune entrée ne peut être modifiée ni supprimée.
 
 ### Ordonnancement et environnements
 
@@ -118,6 +135,7 @@ Hors production, les sources sont remplacées par des extraits fournis manuellem
 - **Modules testés** :
   - Module de consolidation, avec des extraits LDAP et RH en entrée. Cas à couvrir : rapprochement nominal, enregistrement non rapproché, conflit résolu par la règle RH, personne absente archivée, chacun des trois contrôles bloquants, version précédente conservée en cas d'échec, lineage présent sur chaque valeur.
   - Module d'accès aux Livraisons : cas autorisé, cas non autorisé, retrait de droit effectif immédiatement, version demandée correspondant à la Livraison.
+  - Administration (seam 2) : création de compte et unicité de l'e-mail, premier mot de passe temporaire changé obligatoirement, blocage après 5 échecs, expiration de session, droit refusé sur un Data Product sans version publiée, désactivation et réactivation sans perte de droits, refus de désactiver son propre compte ou le dernier administrateur, journal présent pour chaque action d'administration.
 - **Données de test** : les extraits LDAP et RH servent de jeux de données ; ils suivent le même format que la production.
 - **Prior art** : aucun test n'existe dans le dépôt, le backend étant un squelette FastAPI avec un seul endpoint. Les premiers tests établissent la convention.
 
