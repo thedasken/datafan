@@ -1,0 +1,47 @@
+services:
+
+  s3:
+    image: chrislusf/seaweedfs:4.54
+    container_name: datafan-s3
+    restart: unless-stopped
+    command: ["mini", "-dir=/data"]
+    environment:
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:?Variable not set}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:?Variable not set}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8333/healthz"]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+      timeout: 10s
+    volumes:
+      - s3-data:/data
+    networks:
+      - datafan
+
+  db:
+    image: postgres:18-trixie
+    container_name: datafan-db
+    restart: unless-stopped
+    shm_size: 128mb
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-datafan}
+      - POSTGRES_DB=${POSTGRES_DB:-datafan}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Variable not set}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+      timeout: 10s
+    volumes:
+      - db-data:/var/lib/postgresql
+    networks:
+      - datafan
+
+volumes:
+  s3-data:
+  db-data:
+
+networks:
+  datafan:
