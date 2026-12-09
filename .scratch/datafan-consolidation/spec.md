@@ -79,6 +79,16 @@ Hors production, les sources sont remplacées par des extraits fournis manuellem
 
 ## Implementation Decisions
 
+### Architecture constraints
+
+The implementation must comply with `docs/ARCHITECTURE.md`.
+
+- Bronze: SeaweedFS through its S3-compatible API.
+- Silver: PostgreSQL.
+- Operational Gold: PostgreSQL.
+
+Use the infrastructure defined in `compose.yml`.
+
 ### Modules et seams
 
 - **Module de consolidation** (seam 1) : point d'entrée unique qui reçoit des Snapshots bruts et produit soit une nouvelle version du Data Product, soit un échec qui laisse la version précédente disponible. Il porte le rapprochement, la règle de survie, l'archivage, les contrôles qualité et le lineage.
@@ -138,6 +148,14 @@ Hors production, les sources sont remplacées par des extraits fournis manuellem
   - Administration (seam 2) : création de compte et unicité de l'e-mail, premier mot de passe temporaire changé obligatoirement, blocage après 5 échecs, expiration de session, droit refusé sur un Data Product sans version publiée, désactivation et réactivation sans perte de droits, refus de désactiver son propre compte ou le dernier administrateur, journal présent pour chaque action d'administration.
 - **Données de test** : les extraits LDAP et RH servent de jeux de données ; ils suivent le même format que la production.
 - **Prior art** : aucun test n'existe dans le dépôt, le backend étant un squelette FastAPI avec un seul endpoint. Les premiers tests établissent la convention.
+
+### Infrastructure verification
+
+Behavioral tests must also verify mandatory infrastructure integrations.
+
+Use real infrastructure services for integration tests when persistence is part of the acceptance criteria.
+
+Mocks and in-memory implementations alone are not sufficient to validate these requirements.
 
 ## Out of Scope
 

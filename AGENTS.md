@@ -8,6 +8,16 @@ Projet de Master Data Management (MDM) visant à centraliser les données issues
 
 L'essentiel des commandes du projet sont centralisées dans un `justfile` à la racine du projet. La commande `just` liste les recettes utilisables, utilise ces recettes avant les commandes classiques (`docker compose`, scripts, etc.).
 
+## Architecture
+
+Read `docs/ARCHITECTURE.md` before planning, implementing or reviewing any ticket.
+
+Architecture decisions are mandatory constraints, even when not repeated in individual tickets.
+
+Use the existing infrastructure defined in `compose.yml`.
+
+Do not substitute infrastructure components without explicit approval.
+
 ## Agent skills
 
 ### Issue tracker
