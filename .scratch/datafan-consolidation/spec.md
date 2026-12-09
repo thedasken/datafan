@@ -1,0 +1,139 @@
+Status: ready-for-agent
+
+# Spec : Consolidation MDM des personnes et livraison de Data Products
+
+## Problem Statement
+
+Les données de référence concernant les personnes sont dispersées entre plusieurs systèmes sources faisant autorité : LDAP et RH. Chaque application métier qui a besoin de ces données les récupère séparément, avec des règles et des doublons propres, et sans garantie de cohérence entre elles.
+
+Il n'existe pas aujourd'hui de référence consolidée des personnes, ni de moyen contrôlé pour une application métier d'obtenir une copie cohérente et versionnée de ces données. Une personne qui doit télécharger ces données pour une application n'a aucun moyen de savoir quelle version elle obtient, ni de garantir qu'elle est issue de sources réconciliées.
+
+## Solution
+
+DATA FAN consolide les données des personnes issues de LDAP et RH en un Golden Record par personne réelle, à partir d'un identifiant commun. Chaque consolidation produit une nouvelle version du Data Product « annuaire des personnes », que l'Application cliente (affichée comme DATA FAN) met à disposition des personnes autorisées sous forme de Livraisons complètes.
+
+Pour l'utilisateur :
+- Les personnes qui ont un droit sur le Data Product peuvent télécharger une Livraison complète, et savent exactement quelle version elles obtiennent.
+- Les administrateurs DATA FAN gèrent les comptes et les droits.
+- Les équipes source corrigent les données dans leur système, pas dans DATA FAN ; les enregistrements qui ne peuvent pas être rapprochés leur sont signalés.
+
+Hors production, les sources sont remplacées par des extraits fournis manuellement, qui suivent le même chemin de traitement que la production.
+
+## User Stories
+
+### Ingestion et stockage brut
+
+1. En tant qu'opérateur, je veux que l'ingestion LDAP et RH s'exécute chaque jour en production, afin que les données soient à jour sans intervention.
+2. En tant qu'opérateur, je veux pouvoir déclencher une ingestion à la demande, afin de rejouer un traitement après une correction.
+3. En tant qu'opérateur hors production, je veux fournir un extrait LDAP et un extrait RH comme source de remplacement, afin de tester le traitement sans accès à l'intranet.
+4. En tant qu'opérateur, je veux que chaque ingestion produise une copie complète et immuable de la source, afin de pouvoir rejouer n'importe quelle consolidation passée.
+5. En tant qu'opérateur, je veux que chaque Snapshot brut soit identifié par sa date et sa source, afin de savoir d'où vient chaque donnée.
+6. En tant qu'opérateur, je veux qu'un Snapshot brut ne soit jamais modifié après écriture, afin de garantir la traçabilité.
+
+### Rapprochement et Golden Records
+
+7. En tant qu'équipe de données, je veux qu'une personne présente dans LDAP et RH soit représentée par un seul Golden Record, afin de ne pas avoir de doublons.
+8. En tant qu'équipe de données, je veux que le rapprochement se fasse sur un identifiant commun aux deux sources, afin que l'association soit fiable.
+9. En tant qu'équipe de données, je veux qu'un enregistrement sans identifiant commun ne produise pas de Golden Record automatiquement, afin de ne jamais associer une donnée à la mauvaise personne.
+10. En tant qu'équipe source, je veux voir la liste des enregistrements non rapprochés, afin de corriger la donnée dans mon système source.
+11. En tant qu'équipe de données, je veux que le Golden Record de la personne contienne le socle d'attributs : nom, prénom, adresse e-mail, service et statut d'activité.
+12. En tant qu'équipe de données, je veux que, pour un attribut présent dans les deux sources avec des valeurs différentes, la valeur RH soit retenue, afin d'appliquer une règle de survie claire.
+13. En tant qu'équipe de données, je veux que le statut d'activité soit toujours celui de la source RH, afin qu'une personne désactivée côté RH ne reste pas active.
+14. En tant qu'équipe de données, je veux que chaque valeur d'un Golden Record puisse être remontée jusqu'au Snapshot brut et à l'enregistrement source d'origine, afin de pouvoir expliquer chaque donnée.
+15. En tant qu'équipe de données, je veux qu'une personne qui disparaît d'une source soit archivée et non supprimée, afin de conserver l'historique.
+16. En tant qu'équipe de données, je veux que l'historique des changements d'un Golden Record soit conservé, afin de savoir ce qu'il valait à une date donnée.
+17. En tant qu'équipe de données, je ne veux pas pouvoir modifier un Golden Record directement dans DATA FAN, afin que les sources restent la seule référence de correction.
+
+### Contrôles qualité et versions
+
+18. En tant qu'équipe de données, je veux que la consolidation vérifie que l'identifiant commun est présent et unique dans chaque source, afin de détecter les anomalies d'identifiants.
+19. En tant qu'équipe de données, je veux que la consolidation vérifie que le nom et le prénom ne sont pas vides, afin d'éviter des personnes sans identité.
+20. En tant qu'équipe de données, je veux que la consolidation vérifie que l'adresse e-mail a un format valide, afin de ne pas livrer d'adresse inutilisable.
+21. En tant qu'équipe de données, je veux qu'un contrôle qualité en échec empêche la publication d'une nouvelle version, afin de ne jamais livrer de données non conformes.
+22. En tant qu'équipe de données, je veux que la version précédente du Data Product reste disponible si une consolidation échoue, afin que les applications ne perdent pas leurs données.
+23. En tant qu'équipe de données, je veux qu'une consolidation réussie crée une nouvelle version du Data Product « annuaire des personnes », afin que chaque version corresponde à un état consolidé identifiable.
+24. En tant qu'équipe de données, je veux que la consolidation se lance après chaque ingestion réussie, afin qu'une version corresponde à un Snapshot brut.
+
+### Data Product et Livraisons
+
+25. En tant que personne autorisée, je veux voir les Data Products pour lesquels j'ai un droit, afin de savoir ce que je peux télécharger.
+26. En tant que personne autorisée, je veux télécharger une Livraison complète d'un Data Product, afin d'alimenter mon application métier.
+27. En tant que personne autorisée, je veux savoir quelle version du Data Product ma Livraison contient, afin de savoir à quelle date elle correspond.
+28. En tant que personne autorisée, je veux que ma Livraison contienne l'ensemble du socle d'attributs, afin que l'application pilote dispose de toutes les données nécessaires.
+29. En tant qu'utilisateur de l'application pilote, je veux accéder à l'annuaire des personnes consolidé, afin de remplacer mes sources éparpillées par une référence unique.
+
+### Authentification et droits
+
+30. En tant que personne, je veux me connecter à l'Application cliente avec un compte propre à DATA FAN, afin d'accéder à mes données.
+31. En tant qu'administrateur DATA FAN, je veux créer les comptes des utilisateurs, afin qu'aucune personne ne puisse s'inscrire seule.
+32. En tant qu'administrateur DATA FAN, je veux accorder un droit explicite sur un Data Product à une personne, afin de contrôler qui télécharge quoi.
+33. En tant qu'administrateur DATA FAN, je veux retirer un droit et voir ce retrait prendre effet immédiatement, afin de révoquer un accès sans délai.
+34. En tant que personne non autorisée sur un Data Product, je ne dois pas pouvoir télécharger de Livraison de ce Data Product, afin de respecter les droits.
+
+## Implementation Decisions
+
+### Modules et seams
+
+- **Module de consolidation** (seam 1) : point d'entrée unique qui reçoit des Snapshots bruts et produit soit une nouvelle version du Data Product, soit un échec qui laisse la version précédente disponible. Il porte le rapprochement, la règle de survie, l'archivage, les contrôles qualité et le lineage.
+- **Module d'accès aux Livraisons** (seam 2) : interface HTTP authentifiée qui liste les Data Products accessibles à une personne et fournit une Livraison d'une version donnée. Il vérifie le droit explicite avant toute livraison.
+- Ces deux modules sont les seuls seams ; l'ingestion et le stockage sont des étapes internes du pipeline, déclenchées par un ordonnanceur.
+
+### Règles de consolidation
+
+- Le rapprochement se fait uniquement sur un identifiant commun aux sources LDAP et RH.
+- Un enregistrement sans identifiant commun est marqué « non rapproché » ; il ne produit pas de Golden Record.
+- Règle de survie par défaut : la valeur RH prime en cas de conflit. Le statut d'activité suit toujours la source RH.
+- Une personne absente d'une source est archivée (inactive) ; elle n'est jamais supprimée.
+- L'historique des Golden Records est conservé.
+- Chaque valeur consolidée garde son lien vers le Snapshot brut et l'enregistrement source d'origine.
+- Une consolidation produit une version du Data Product si et seulement si tous les contrôles qualité passent.
+- Les trois contrôles bloquants sont : identifiant commun présent et unique par source, nom et prénom non vides, adresse e-mail au format valide.
+
+### Modèle de données et versions
+
+- Un Snapshot brut est une copie complète, immuable, identifiée par la source et la date d'ingestion.
+- Une version du Data Product correspond à une consolidation réussie ; chaque Livraison référence une version précise.
+- Le Data Product « annuaire des personnes » expose l'ensemble du socle d'attributs.
+- Seule la couche Gold opérationnelle est construite en première version ; la couche analytique est hors périmètre.
+
+### Authentification et droits
+
+- Authentification propre à l'Application cliente (ADR 0001) ; LDAP n'est pas utilisé pour l'authentification tant qu'il n'est pas accessible depuis l'environnement concerné.
+- Les comptes sont créés par un Administrateur DATA FAN ; il n'existe pas d'auto-inscription.
+- Un droit est accordé explicitement, par Data Product, à une personne authentifiée. Son retrait prend effet immédiatement.
+
+### Ordonnancement et environnements
+
+- Production : ingestion quotidienne, consolidation après chaque ingestion réussie, déclenchement manuel possible pour un rejeu.
+- Hors production : ingestion à la demande à partir d'extraits LDAP et RH fournis manuellement, qui suivent le même chemin de traitement.
+
+### Contrats
+
+- Le module de consolidation expose un résultat qui indique soit la nouvelle version publiée, soit l'échec avec la liste des contrôles en échec, et la liste des enregistrements non rapprochés.
+- Le module d'accès expose la liste des Data Products accessibles à la personne et le téléchargement d'une Livraison par version.
+
+## Testing Decisions
+
+- **Ce qui fait un bon test** : tester le comportement observable depuis l'extérieur d'un seam (résultat de consolidation, version publiée, droits d'accès, contenu d'une Livraison), jamais les détails internes (ordre des appels, structure des tables).
+- **Modules testés** :
+  - Module de consolidation, avec des extraits LDAP et RH en entrée. Cas à couvrir : rapprochement nominal, enregistrement non rapproché, conflit résolu par la règle RH, personne absente archivée, chacun des trois contrôles bloquants, version précédente conservée en cas d'échec, lineage présent sur chaque valeur.
+  - Module d'accès aux Livraisons : cas autorisé, cas non autorisé, retrait de droit effectif immédiatement, version demandée correspondant à la Livraison.
+- **Données de test** : les extraits LDAP et RH servent de jeux de données ; ils suivent le même format que la production.
+- **Prior art** : aucun test n'existe dans le dépôt, le backend étant un squelette FastAPI avec un seul endpoint. Les premiers tests établissent la convention.
+
+## Out of Scope
+
+- Couche Gold analytique (faits, dimensions, KPI).
+- Entités autres que les personnes.
+- Édition manuelle des Golden Records dans DATA FAN.
+- Authentification par LDAP et tout fournisseur d'identité externe.
+- Auto-inscription des utilisateurs.
+- Règles de survie par attribut autres que la règle RH par défaut.
+- Nom final de l'application pilote (désigné « application pilote » en attendant).
+- Connexion directe aux sources hors production.
+
+## Further Notes
+
+- Glossaire de référence : `GLOSSARY.md` à la racine. Les termes employés ici en sont issus.
+- ADR liées : `docs/adr/0001-authentification-propre-application.md` (authentification propre, LDAP écarté avant la production) et `docs/adr/0002-pas-d-edition-manuelle-golden-records.md` (pas d'édition manuelle des Golden Records).
+- Le nom interne de l'application est Data Product Client App ; son nom affiché est DATA FAN.
