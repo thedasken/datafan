@@ -20,7 +20,7 @@ GOUV_IDENTITY_VERSION = "gouv-identity-v1"
 PIPELINE_LOCK = 0x4441544146414E
 
 
-def ingest(conn, s3, bucket, pull_date, sources_dir):
+def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, tuple[int, str]]:
     try:
         s3.head_bucket(Bucket=bucket)
     except ClientError as error:
@@ -28,6 +28,7 @@ def ingest(conn, s3, bucket, pull_date, sources_dir):
             raise
         s3.create_bucket(Bucket=bucket)
 
+    inputs = {}
     for source in SOURCES:
         contents = (sources_dir / f"{source}.csv").read_bytes()
         content_hash = hashlib.sha256(contents).hexdigest()
@@ -40,12 +41,23 @@ def ingest(conn, s3, bucket, pull_date, sources_dir):
         except ClientError as error:
             if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
                 raise
-        conn.execute(
+        entry = conn.execute(
             """INSERT INTO ingestion_runs (source, pull_date, s3_path, content_hash, status)
                VALUES (%s, %s, %s, %s, 'success')
-               ON CONFLICT (source, pull_date, content_hash) DO NOTHING""",
+               ON CONFLICT (source, pull_date, content_hash) DO NOTHING
+               RETURNING run_id, s3_path""",
             (source, pull_date, key, content_hash),
-        )
+        ).fetchone()
+        if entry is None:
+            entry = conn.execute(
+                """SELECT run_id, s3_path FROM ingestion_runs
+                   WHERE source = %s AND pull_date = %s AND content_hash = %s""",
+                (source, pull_date, content_hash),
+            ).fetchone()
+            if entry is None:
+                raise RuntimeError(f"Ingestion introuvable pour {source} à la date {pull_date}")
+        inputs[source] = entry
+    return inputs
 
 
 def read_grades(contents):
@@ -66,16 +78,8 @@ def read_grades(contents):
     return grades.values()
 
 
-def rebuild_silver(conn, s3, bucket, pull_date):
-    inputs = conn.execute(
-        """SELECT DISTINCT ON (source) source, run_id, s3_path
-           FROM ingestion_runs WHERE pull_date = %s AND status = 'success'
-           ORDER BY source, run_id DESC""",
-        (pull_date,),
-    ).fetchall()
-    if {source for source, _, _ in inputs} != set(SOURCES):
-        raise ValueError(f"Extraits incomplets à la date du pull {pull_date}")
-    gouv_key = next(key for source, _, key in inputs if source == "gouv")
+def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, tuple[int, str]]):
+    _, gouv_key = inputs["gouv"]
     with s3.get_object(Bucket=bucket, Key=gouv_key)["Body"] as contents:
         grades = read_grades(contents.read())
 
@@ -93,7 +97,7 @@ def rebuild_silver(conn, s3, bucket, pull_date):
         run_id = cursor.fetchone()[0]
         cursor.executemany(
             "INSERT INTO transform_run_inputs (transform_run_id, ingestion_run_id) VALUES (%s, %s)",
-            [(run_id, ingestion_run_id) for _, ingestion_run_id, _ in inputs],
+            [(run_id, ingestion_run_id) for ingestion_run_id, _ in inputs.values()],
         )
     return run_id
 
@@ -137,8 +141,8 @@ def run_pull(pull_date, sources_dir):
         conn.execute("SELECT pg_advisory_lock(%s)", (PIPELINE_LOCK,))
         with conn.transaction():
             conn.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
-        ingest(conn, s3, bucket, pull_date, sources_dir)
-        silver_run_id = rebuild_silver(conn, s3, bucket, pull_date)
+        inputs = ingest(conn, s3, bucket, pull_date, sources_dir)
+        silver_run_id = rebuild_silver(conn, s3, bucket, pull_date, inputs)
         rebuild_gold(conn, pull_date, silver_run_id)
 
 
