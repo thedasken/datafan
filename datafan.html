@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DATA FAN — Architecture cible et cadrage MVP</title>
+<style>
+:root{--bg:#fafaf8;--fg:#1f1f1e;--mut:#5e5e5c;--line:#d9d8d3;--card:#ffffff;
+--tf:#e1f5ee;--ts:#0f6e56;--tt:#085041;--pf:#eeedfe;--ps:#534ab7;--pt:#3c3489;--gf:#efefef;--gs:#878787;--gt:#2c2c2c;--arr:#6b6b68;--code:#f1f0ec}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:26px;font-weight:600;margin:0 0 4px}
+h2{font-size:20px;font-weight:600;margin:44px 0 12px;padding-top:12px;border-top:1px solid var(--line)}
+h3{font-size:17px;font-weight:600;margin:24px 0 8px}
+.sub{color:var(--mut);margin:0 0 24px}
+.fig{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;overflow-x:auto}
+.fig svg{min-width:760px;width:100%;height:auto;display:block}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14.5px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--code);font-weight:600}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.92em}
+pre{background:var(--code);padding:12px 14px;border-radius:8px;overflow-x:auto;font-size:14px;line-height:1.5}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut);margin-left:6px;vertical-align:middle}
+.note{border-left:3px solid var(--ps);padding:4px 14px;margin:14px 0;color:var(--fg);background:var(--card)}
+ul,ol{padding-left:22px}
+li{margin:3px 0}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.t{font-size:14px;font-weight:600}.s{font-size:12px}
+.tl rect{fill:var(--tf);stroke:var(--ts)}.tl .t{fill:var(--tt)}.tl .s{fill:var(--ts)}
+.st rect{fill:var(--pf);stroke:var(--ps)}.st .t{fill:var(--pt)}.st .s{fill:var(--ps)}
+.gr rect{fill:var(--gf);stroke:var(--gs)}.gr .t{fill:var(--gt)}.gr .s{fill:var(--gs)}
+.post rect{stroke-dasharray:5 3}
+.zone{fill:none;stroke:var(--gs);stroke-dasharray:5 4}
+.zl{font-size:13px;font-weight:600;fill:var(--mut)}
+.a{stroke:var(--arr);stroke-width:1.4;fill:none}
+.ad{stroke:var(--arr);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+.al{font-size:11.5px;fill:var(--mut)}
+.fl{font-size:12px;font-weight:600;fill:var(--ps);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<main>
+<h1>DATA FAN — Architecture cible et cadrage MVP</h1>
+<p class="sub">Plateforme souveraine de centralisation, standardisation et exposition des référentiels · État au 14/12/2026</p>
+
+<h2>1. Schéma d'architecture</h2>
+<div class="fig">
+<svg viewBox="0 0 1000 800" role="img" aria-label="Architecture complète DATA FAN">
+<defs><marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="var(--arr)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+
+<text class="zl" x="275" y="20" text-anchor="middle">Ingestion et transformation</text>
+<text class="zl" x="810" y="20" text-anchor="middle">Exposition</text>
+
+<g class="gr"><rect x="60" y="34" width="100" height="44" rx="8" stroke-width="1"/><text class="t" x="110" y="61" text-anchor="middle">SI RH</text></g>
+<g class="gr"><rect x="170" y="34" width="100" height="44" rx="8" stroke-width="1"/><text class="t" x="220" y="61" text-anchor="middle">Gouv</text></g>
+<g class="gr"><rect x="280" y="34" width="100" height="44" rx="8" stroke-width="1"/><text class="t" x="330" y="61" text-anchor="middle">PAr</text></g>
+<g class="gr"><rect x="390" y="34" width="100" height="44" rx="8" stroke-width="1"/><text class="t" x="440" y="61" text-anchor="middle">LDAP</text></g>
+<path class="a" d="M110 78 L110 122" marker-end="url(#m)"/>
+<path class="a" d="M220 78 L220 122" marker-end="url(#m)"/>
+<path class="a" d="M330 78 L330 122" marker-end="url(#m)"/>
+<path class="a" d="M440 78 L440 122" marker-end="url(#m)"/>
+
+<g class="tl"><rect x="60" y="124" width="420" height="56" rx="8" stroke-width="1"/><text class="t" x="270" y="147" text-anchor="middle">Extract load</text><text class="s" x="270" y="166" text-anchor="middle">Pull quotidien</text></g>
+<path class="a" d="M270 180 L270 222" marker-end="url(#m)"/>
+<path class="ad" d="M480 152 L566 152" marker-end="url(#m)"/>
+<text class="fl" x="488" y="142">6.1 events → outbox</text>
+<text class="fl" x="262" y="205" text-anchor="end">6.1 Ingestion</text>
+<g class="st"><rect x="170" y="224" width="200" height="56" rx="8" stroke-width="1"/><text class="t" x="270" y="247" text-anchor="middle">S3 · bronze</text><text class="s" x="270" y="266" text-anchor="middle">Brut immuable, chemin par hash</text></g>
+<path class="a" d="M270 280 L270 322" marker-end="url(#m)"/>
+<g class="tl"><rect x="170" y="324" width="200" height="56" rx="8" stroke-width="1"/><text class="t" x="270" y="347" text-anchor="middle">TL · étape silver</text><text class="s" x="270" y="366" text-anchor="middle">Parsing, validation, MDM</text></g>
+
+<g class="gr post"><rect x="420" y="224" width="150" height="56" rx="8" stroke-width="1"/><text class="t" x="495" y="247" text-anchor="middle">Broker</text><text class="s" x="495" y="266" text-anchor="middle">Events</text></g>
+<g class="tl post"><rect x="420" y="324" width="150" height="56" rx="8" stroke-width="1"/><text class="t" x="495" y="347" text-anchor="middle">Relais outbox</text><text class="s" x="495" y="366" text-anchor="middle">Publie, marque envoyé</text></g>
+<path class="ad" d="M495 324 L495 282" marker-end="url(#m)"/>
+<text class="fl" x="503" y="306">6.3 Publication</text>
+<path class="ad" d="M420 252 L396 252 L396 352 L372 352" marker-end="url(#m)"/>
+<text class="fl" x="390" y="302" text-anchor="end">6.4 pull_termine</text>
+
+<rect class="zone" x="20" y="420" width="580" height="250" rx="16"/>
+<text class="zl" x="38" y="444">PostgreSQL</text>
+<path class="a" d="M270 380 L270 400 L120 400 L120 466" marker-end="url(#m)"/>
+<text class="fl" x="128" y="394">6.2 Transformation</text>
+<text class="fl" x="290" y="462" text-anchor="middle">6.2 Transformation</text>
+<g class="st"><rect x="40" y="468" width="160" height="56" rx="8" stroke-width="1"/><text class="t" x="120" y="491" text-anchor="middle">Silver</text><text class="s" x="120" y="510" text-anchor="middle">Normalisé, MDM</text></g>
+<path class="a" d="M200 496 L218 496" marker-end="url(#m)"/>
+<g class="tl"><rect x="220" y="468" width="140" height="56" rx="8" stroke-width="1"/><text class="t" x="290" y="491" text-anchor="middle">TL · étape gold</text><text class="s" x="290" y="510" text-anchor="middle">SQL silver → gold</text></g>
+<path class="a" d="M360 496 L378 496" marker-end="url(#m)"/>
+<g class="st"><rect x="380" y="468" width="150" height="56" rx="8" stroke-width="1"/><text class="t" x="455" y="491" text-anchor="middle">Gold</text><text class="s" x="455" y="510" text-anchor="middle">Dénormalisé, sans NID</text></g>
+
+<g class="st"><rect x="40" y="580" width="200" height="56" rx="8" stroke-width="1"/><text class="t" x="140" y="603" text-anchor="middle">Journaux de runs</text><text class="s" x="140" y="622" text-anchor="middle">runs, inputs, rejets</text></g>
+<g class="st"><rect x="260" y="580" width="150" height="56" rx="8" stroke-width="1"/><text class="t" x="335" y="603" text-anchor="middle">exploit</text><text class="s" x="335" y="622" text-anchor="middle">Date, hash, run_id</text></g>
+<g class="st post"><rect x="430" y="580" width="150" height="56" rx="8" stroke-width="1"/><text class="t" x="505" y="603" text-anchor="middle">outbox</text><text class="s" x="505" y="622" text-anchor="middle">Events à publier</text></g>
+<path class="ad" d="M290 524 L290 552 L505 552 L505 578" marker-end="url(#m)"/>
+<text class="fl" x="300" y="546">6.4 gold_modifie</text>
+<path class="ad" d="M560 580 L560 382" marker-end="url(#m)"/>
+<text class="fl" x="568" y="406">6.3 Outbox → relais</text>
+
+<g class="gr"><rect x="720" y="34" width="180" height="44" rx="8" stroke-width="1"/><text class="t" x="810" y="61" text-anchor="middle">Appli cliente à terre</text></g>
+<path class="a" d="M810 78 L810 122" marker-end="url(#m)"/>
+<g class="tl post"><rect x="720" y="124" width="180" height="56" rx="8" stroke-width="1"/><text class="t" x="810" y="147" text-anchor="middle">Reverse proxy</text><text class="s" x="810" y="166" text-anchor="middle">TLS, routage</text></g>
+<path class="a" d="M770 180 L770 200 L700 200 L700 222" marker-end="url(#m)"/>
+<path class="a" d="M850 180 L850 200 L885 200 L885 222" marker-end="url(#m)"/>
+<g class="tl post"><rect x="620" y="224" width="160" height="56" rx="8" stroke-width="1"/><text class="t" x="700" y="247" text-anchor="middle">IdP · Keycloak</text><text class="s" x="700" y="266" text-anchor="middle">Fédéré LDAP, OIDC</text></g>
+<text class="al" x="626" y="298">token → client</text>
+<text class="fl" x="626" y="316">6.5 Exposition en ligne</text>
+<g class="tl"><rect x="800" y="224" width="170" height="56" rx="8" stroke-width="1"/><text class="t" x="885" y="247" text-anchor="middle">API FastAPI</text><text class="s" x="885" y="266" text-anchor="middle">Lecture seule, ETag</text></g>
+<path class="a" d="M885 280 L885 496 L602 496" marker-end="url(#m)"/>
+<text class="fl" x="614" y="488">6.5 lit gold + exploit</text>
+
+<rect class="zone" x="760" y="560" width="230" height="210" rx="16"/>
+<text class="zl" x="776" y="584">Appli embarquée</text>
+<g class="tl post"><rect x="780" y="600" width="190" height="56" rx="8" stroke-width="1"/><text class="t" x="875" y="623" text-anchor="middle">Agent de synchro</text><text class="s" x="875" y="642" text-anchor="middle">Pull + If-None-Match</text></g>
+<path class="ad" d="M940 600 L940 282" marker-end="url(#m)"/>
+<text class="al" x="948" y="430">satellite</text>
+<text class="fl" x="934" y="540" text-anchor="end">6.6 Réplication</text>
+<path class="a" d="M875 656 L875 692" marker-end="url(#m)"/>
+<g class="st"><rect x="780" y="694" width="190" height="56" rx="8" stroke-width="1"/><text class="t" x="875" y="717" text-anchor="middle">DB appli</text><text class="s" x="875" y="736" text-anchor="middle">Swap atomique</text></g>
+
+<g transform="translate(20 700)">
+<rect x="0" y="0" width="16" height="12" rx="3" fill="var(--tf)" stroke="var(--ts)"/><text class="al" x="22" y="10">Traitement</text>
+<rect x="110" y="0" width="16" height="12" rx="3" fill="var(--pf)" stroke="var(--ps)"/><text class="al" x="132" y="10">Stockage</text>
+<rect x="210" y="0" width="16" height="12" rx="3" fill="var(--gf)" stroke="var(--gs)"/><text class="al" x="232" y="10">Externe</text>
+<rect x="300" y="0" width="16" height="12" rx="3" fill="none" stroke="var(--gs)" stroke-dasharray="4 2"/><text class="al" x="322" y="10">Post-MVP</text>
+<line x1="400" y1="6" x2="430" y2="6" class="ad"/><text class="al" x="436" y="10">Flux événementiel / intermittent</text>
+<text class="fl" x="0" y="34">6.x</text><text class="al" x="30" y="34">Flux détaillé dans la sous-section 6.x</text>
+</g>
+</svg>
+</div>
+
+<h2>2. Contexte et principes</h2>
+<ul>
+<li><b>But :</b> un point de référence unique et souverain pour les référentiels (grades, unités, emplois, données de profil) consommés par les applis métier, hébergé en interne, sans dépendance à un SaaS.</li>
+<li><b>Sources simulées :</b> <b>SI RH</b> (source de référence du NID ; parcours de formation, affectations des personnels militaires et civils), <b>Gouv</b> (arrêtés : listes des grades, des unités…), <b>LDAP</b> (export : uid et NID, relation 1:1 : un seul compte nominatif par NID), <b>PAr</b> (plan d'armement : répartition des emplois).</li>
+<li><b>Consommateurs :</b> en lecture seule. Applis à terre (accès en ligne) et applis embarquées (lien satellite intermittent, donc réplication).</li>
+<li><b>Minimisation :</b> DATA FAN traite des données personnelles identifiantes (le silver contient le NID et l'<code>uid</code>, de la forme <code>p.nom</code>). Le terme de pseudonymisation ne s'applique donc pas. La minimisation repose sur quatre règles : aucun attribut d'état civil (nom complet, date de naissance, adresse) ; le NID ne sort jamais de DATA FAN ; l'<code>uid</code> n'est exposé qu'aux consommateurs autorisés à voir des données de personnes, et ils le détiennent déjà puisqu'ils authentifient leurs utilisateurs avec ; chaque consommateur ne reçoit que les colonnes qui lui sont utiles, par une projection définie dans l'API.</li>
+<li><b>Déploiement :</b> en conteneurs, sur un environnement isolé d'internet.</li>
+</ul>
+
+<h2>3. Composants</h2>
+<table>
+<tr><th>Composant</th><th>Rôle</th><th>MVP</th></tr>
+<tr><td>Extract load (EL)</td><td>Récupère chaque jour l'extrait de chaque source (pull quotidien) et le dépose tel quel dans S3. Écrit le journal d'ingestion.</td><td>Oui, en script</td></tr>
+<tr><td>S3 · bronze</td><td>Stockage brut, immuable et rejouable. Chemin <code>source/date/sha256.ext</code>. S3 auto-hébergé.</td><td>Oui</td></tr>
+<tr><td>TL · étape silver</td><td>Lit le bronze, prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là), valide chaque fichier en tout ou rien, rapproche (MDM, avec les mappings versionnés dans le dépôt) et charge dans le schéma <code>silver</code> en une transaction, avec son journal de run.</td><td>Oui</td></tr>
+<tr><td>TL · étape gold</td><td>SQL au sein de Postgres (<code>INSERT … SELECT</code> depuis silver). Produit les référentiels (grades, unités) et la table <code>personnels</code>, à la date de référence. Lancé après chaque run silver réussi.</td><td>Oui</td></tr>
+<tr><td>PostgreSQL</td><td>Schémas <code>silver</code> et <code>gold</code>, plus les tables de pilotage (<code>ingestion_runs</code>, <code>transform_runs</code>, <code>transform_run_inputs</code>, <code>rejects</code>, <code>exploit</code>, <code>outbox</code>).</td><td>Oui (sans outbox)</td></tr>
+<tr><td>Outbox + relais</td><td>Publication fiable des events vers le broker.</td><td>Non</td></tr>
+<tr><td>Broker</td><td>Transport des events (<code>fichier_ingere</code>, <code>pull_termine</code>, <code>gold_modifie</code>).</td><td>Non</td></tr>
+<tr><td>API FastAPI</td><td>Exposition du gold en lecture seule. <code>ETag</code> égal au <code>content_hash</code>, lu dans la même transaction que les données.</td><td>Oui (une clé d'API par rôle applicatif)</td></tr>
+<tr><td>IdP (Keycloak fédéré LDAP)</td><td>Authentification OIDC de l'application consommatrice en <i>client credentials</i> : délivre un token qui porte les scopes de son rôle. Remplace les clés d'API du MVP.</td><td>Non</td></tr>
+<tr><td>Reverse proxy</td><td>Terminaison TLS, routage vers l'API et l'IdP.</td><td>Non</td></tr>
+<tr><td>Agent de synchro</td><td>Côté appli embarquée : pull des snapshots avec ETag, puis swap atomique dans la DB locale.</td><td>Non (ETag seulement)</td></tr>
+</table>
+
+<h2>4. Les médaillons</h2>
+<h3>Bronze (S3)</h3>
+<p>Le brut, jamais modifié. Comme chaque extraction est datée et conservée, tout l'historique technique peut être reconstruit après coup si un besoin apparaît.</p>
+<h3>Silver (Postgres, schéma <code>silver</code>)</h3>
+<ul>
+<li>Modèle relationnel normalisé (par exemple : personne par NID, grade, unité, affectation, emploi).</li>
+<li><b>MDM :</b> le rapprochement des personnels se fait par jointure sur le NID (déterministe, donc trivial). Le vrai travail d'harmonisation porte sur les <b>référentiels</b>, quand le même grade ou la même unité est codé différemment selon la source (« MAJ », « MJR », « Major »). Ces <b>mappings</b> sont des fichiers versionnés dans le dépôt ; chaque run silver enregistre la version utilisée (voir <a href="docs/adr/0002-version-des-mappings-dans-le-lineage.md">ADR 0002</a>).</li>
+<li><b>Pas de SCD2.</b> L'historique métier est conservé avec les dates fournies par les sources (<code>date_debut</code>, <code>date_fin</code> sur les affectations et les parcours). Le silver est reconstruit à chaque run.</li>
+<li><b>Validation en tout ou rien :</b> une seule ligne invalide fait rejeter <b>tout le fichier</b>. Mieux vaut une donnée en retard qu'une donnée altérée. Les erreurs sont listées exhaustivement dans la table <code>rejects</code>, pour que la source corrige tout en une fois.</li>
+<li><b>Silver = fichier du jour de chaque source, ou rien.</b> Le TL prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là). Si un seul de ces fichiers est invalide ou manquant, <b>tout le run est rejeté</b> : aucune source n'est mise à jour, pas même celles dont le fichier est valide. Il n'y a pas de repli sur un fichier précédent. La source fautive doit être corrigée. Une incohérence entre sources (affectation SI RH vers une unité absente de Gouv), enregistrée avec <code>scope = 'cross_source'</code>, rejette aussi le run entier. Un run rejeté laisse le silver, le gold et <code>exploit</code> inchangés. Détail en 6.2.</li>
+</ul>
+<p><b>Règles de rapprochement LDAP ↔ SI RH</b></p>
+<table>
+<tr><th>Cas</th><th>Nature</th><th>Traitement</th></tr>
+<tr><td><code>NID</code> ou <code>uid</code> en double dans l'export LDAP</td><td>Incohérence (contredit le 1:1)</td><td>Rejet du fichier</td></tr>
+<tr><td>Entrée LDAP sans NID (adresse fonctionnelle)</td><td>Pas une personne</td><td>Ignorée au chargement, sans rejet</td></tr>
+<tr><td>NID dans SI RH, absent de LDAP</td><td>Légitime (nouvel arrivant sans compte)</td><td>Exclu du gold (pas d'<code>uid</code>, donc introuvable pour les consommateurs)</td></tr>
+<tr><td>NID dans LDAP, absent de SI RH</td><td>Légitime (par exemple compte non encore désactivé)</td><td>Ignoré</td></tr>
+</table>
+<h3>Gold (Postgres, schéma <code>gold</code>)</h3>
+<ul>
+<li>Tables dénormalisées, avec l'<b>état courant</b> uniquement : ce qui est vrai à la <b>date de référence</b>, d'après les dates <code>date_debut</code> et <code>date_fin</code> des sources. La date de référence est la <b>date du pull</b> : toutes les sources sont récupérées chaque jour, donc le gold d'un jour décrit l'état de ce jour-là, et une affectation qui commence le 01/01 apparaît le 01/01.</li>
+<li>Deux familles de tables : les <b>référentiels</b> (grades, unités), sans donnée de personne, et une table unique <code>personnels</code>. La minimisation se fait par une <b>projection de colonnes par consommateur</b>, définie dans l'API.</li>
+<li><b>Pas de NID</b> exposé. Le NID reste interne à DATA FAN. La seule clé de personne exposée est l'<code>uid</code>, obtenu grâce à la correspondance NID ↔ <code>uid</code> de l'export LDAP. Le NID est commun aux militaires et aux civils.</li>
+<li>L'<code>uid</code> révèle à lui seul qui est la personne : <code>p.nom</code> contient son nom. C'est donc une donnée personnelle à protéger. Il n'apparaît que dans <code>/personnels</code>, et seuls les rôles applicatifs qui ont besoin de données de personnes ont accès à cet endpoint. Une appli qui n'a besoin que des grades et des unités ne voit jamais d'<code>uid</code>.</li>
+</ul>
+
+<h2>5. Tables de pilotage</h2>
+<table>
+<tr><th>Table</th><th>Nature</th><th>Colonnes clés</th></tr>
+<tr><td><code>ingestion_runs</code></td><td>Journal (ajout seul)</td><td><code>run_id, source, pull_date, s3_path, content_hash, started_at, status</code><br>Contrainte d'unicité sur <code>(source, pull_date, content_hash)</code> : c'est la base qui garantit l'idempotence de l'EL (6.1), même si deux EL tournent en même temps.</td></tr>
+<tr><td><code>transform_runs</code></td><td>Journal (ajout seul)</td><td><code>run_id, stage (silver|gold), parent_run_id, mapping_version, started_at, status (success|rejected|failed), error_count</code><br><code>parent_run_id</code> : pour un run gold, le run silver qui l'a alimenté ; NULL pour un run silver.<br><code>mapping_version</code> : pour un run silver, la version des mappings utilisée ; NULL pour un run gold.</td></tr>
+<tr><td><code>transform_run_inputs</code></td><td>Liaison (ajout seul)</td><td><code>transform_run_id, ingestion_run_id</code></td></tr>
+<tr><td><code>rejects</code></td><td>Rapport de rejet (ajout seul)</td><td><code>transform_run_id, ingestion_run_id, source, scope (file|cross_source|missing_source), line_number, raw_row (jsonb), rule, detail</code><br>Pour <code>missing_source</code>, <code>ingestion_run_id</code>, <code>line_number</code> et <code>raw_row</code> sont NULL.</td></tr>
+<tr><td><code>exploit</code></td><td>Fraîcheur et version des tables gold (upsert, 1 ligne par table gold)</td><td><code>table_name, last_updated_at, content_hash, run_id</code><br><code>last_updated_at</code> : date du dernier run gold réussi, même si le contenu n'a pas changé. C'est la fraîcheur de la plateforme, pas la date de publication des sources.</td></tr>
+<tr><td><code>outbox</code></td><td>Events à publier</td><td><code>id, event_type, payload, created_at, published_at</code></td></tr>
+</table>
+<div class="note"><b>Fraîcheur, détection de changement et lineage.</b> La table <code>exploit</code> donne la fraîcheur de la plateforme (la date du dernier run réussi) et la détection de changement (le hash). L'historique de toutes les mises à jour est dans <code>transform_runs</code>. La colonne <code>run_id</code> permet de remonter toute la chaîne : gold → <code>exploit.run_id</code> (run gold) → <code>parent_run_id</code> (run silver) → <code>transform_run_inputs</code> → <code>ingestion_runs</code> → fichier dans S3 → source. Un run silver consomme un fichier par source, d'où la table de liaison plutôt qu'une simple colonne. Il enregistre aussi <code>mapping_version</code> : deux runs sur les mêmes fichiers mais avec des mappings différents restent ainsi explicables. C'est ça, le lineage.</div>
+
+<h2>6. Flux détaillés</h2>
+<h3>6.1 Ingestion (EL)</h3>
+<ol>
+<li>Chaque jour, l'EL va chercher l'extrait de <b>chaque source</b>, même si son contenu n'a pas changé depuis la veille.</li>
+<li>Il calcule le hash. Si le triplet (<code>source</code>, <code>pull_date</code>, hash) existe déjà dans <code>ingestion_runs</code>, il ne fait rien (idempotence : relancer le même jour est sans effet). Un fichier identique à celui de la veille est donc réingéré, sous la date du jour.</li>
+<li>Il dépose le fichier dans S3, <b>en premier</b> et hors transaction.</li>
+<li>Il ouvre <b>une transaction</b> qui insère la ligne dans <code>ingestion_runs</code> et la ligne <code>fichier_ingere</code> dans <code>outbox</code>.</li>
+<li>Une fois toutes les sources traitées, y compris si l'une d'elles a échoué, il insère <code>pull_termine</code> (avec la <code>pull_date</code>) dans <code>outbox</code>. Toute exécution de l'EL se termine ainsi, qu'il s'agisse du pull quotidien ou d'un nouveau pull après correction d'une source.</li>
+</ol>
+<p>L'ordre S3 → DB → event garantit qu'aucun log ne pointe vers un fichier absent. Si le pipeline plante entre deux étapes, il reste au pire un fichier orphelin dans S3, sans conséquence. Il suffit de relancer.</p>
+<p>Réingérer chaque jour un fichier identique crée des doublons dans le bronze. C'est voulu : toutes les sources portent la même date, et <code>exploit</code> reflète la vérification du jour. À ces volumes, le coût de stockage est négligeable.</p>
+<p>L'EL ne valide pas le contenu : il stocke tout dans le bronze, <b>même un fichier invalide</b>. La validation se fait dans le TL silver (6.2).</p>
+
+<h3>6.2 Transformation (TL)</h3>
+<ol>
+<li>Déclenchement : une fois le pull terminé, et non à chaque fichier. En cible, par l'event <code>pull_termine</code> ; en MVP, par l'enchaînement direct du script. Déclencher à chaque <code>fichier_ingere</code> lancerait un run dès le premier fichier du jour, avant l'arrivée des autres sources, et produirait des rejets inutiles.</li>
+<li><b>Étape silver, tout ou rien.</b> Le TL prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là) et valide chaque fichier <b>exhaustivement</b> : il ne s'arrête pas à la première erreur. Une seule ligne invalide fait rejeter tout le fichier, <b>et donc tout le run</b>. Une incohérence entre sources rejette aussi le run entier.
+<ul>
+<li><b>Run réussi</b> : <b>une seule transaction</b> écrit le silver, <code>transform_runs</code> (statut <code>success</code>, <code>mapping_version</code>) et <code>transform_run_inputs</code>. Donnée et journal sont atomiques, comme le veut le principe de 6.3.</li>
+<li><b>Run rejeté</b> (fichier invalide, erreur entre sources ou source manquante) : rollback de l'écriture du silver, qui reste inchangé, puis une <b>transaction séparée</b> écrit <code>transform_runs</code> (statut <code>rejected</code>), <code>transform_run_inputs</code> et <code>rejects</code>. Le rapport de rejet survit ainsi au rollback.</li>
+<li><b>Run en échec technique</b> (base indisponible, bug…) : en MVP, aucune trace n'est écrite, il suffit de relancer. Post-MVP : le code intercepte l'erreur et écrit <code>transform_runs</code> (statut <code>failed</code>) dans une transaction dédiée, comme pour un rejet.</li>
+</ul></li>
+<li><b>Deux familles d'erreurs.</b> Une <i>donnée fausse</i> se corrige à la source, puis on réingère le fichier. Un <i>code inconnu</i> (grade ou unité absent des mappings) se corrige en ajoutant un mapping dans le dépôt (nouvelle version des mappings), puis on relance le TL sur le même bronze, sans réingestion. Il faut donc pouvoir relancer un TL sur un hash déjà ingéré.</li>
+<li><b>Étape gold</b>, dans une transaction, lancée après chaque run silver réussi : reconstruction de chaque table gold à la date de référence (date du pull), puis calcul de son <code>content_hash</code>. Mise à jour de <code>exploit</code> (date, hash, run_id) <b>à chaque run réussi</b>, même si le hash n'a pas changé. Si le hash a changé, insertion en plus de <code>gold_modifie</code> dans <code>outbox</code>. Un hash inchangé garde le même ETag : les clients reçoivent toujours des <b>304</b>. Dans tous les cas, insertion dans <code>transform_runs</code> (stage gold), avec <code>parent_run_id</code> égal à l'identifiant du run silver qui l'a alimenté.</li>
+</ol>
+<p><b>Pas de repli</b> (voir <a href="docs/adr/0001-pas-de-repli-sur-fichier-precedent.md">ADR 0001</a>).</p>
+<ul>
+<li>Le TL prend toujours <b>le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là)</b>. S'il est invalide, le run est rejeté et rien n'est mis à jour : ni le silver, ni le gold, ni <code>exploit</code>. Le TL ne se rabat jamais sur un fichier plus ancien, pour ne pas combiner une source corrigée et une source restée en arrière.</li>
+<li>Un run silver exige un fichier de <b>chaque source à la date du pull</b>. S'il en manque un (source indisponible ce jour-là), le run est rejeté : une ligne <code>rejects</code> avec <code>scope = 'missing_source'</code> nomme la source absente, rien n'est mis à jour, et le retard se voit dans <code>exploit.last_updated_at</code>.</li>
+<li>Le blocage cesse quand la source livre un fichier corrigé (nouveau hash, donc nouvelle ingestion et nouveau run) ou, pour un code inconnu, quand on ajoute le mapping et qu'on relance le TL sur le même bronze.</li>
+<li>Les <code>rejects</code> gardent la portée de l'erreur : <code>scope = 'file'</code> pour une ligne invalide dans un fichier, <code>scope = 'cross_source'</code> pour une incohérence entre sources (par exemple une affectation SI RH vers une unité absente de Gouv), <code>scope = 'missing_source'</code> pour une source sans fichier à la date du pull. Dans les deux premiers cas, l'<code>ingestion_run_id</code> de la ligne fautive est conservé pour la traçabilité.</li>
+</ul>
+<p>Les deux étapes sont séparées, ce qui permet de reconstruire le gold, par exemple après une modification de ses règles, sans relancer le silver.</p>
+<p><b>Pas de delta côté sources.</b> Chaque extrait est l'état complet de la source. Le silver est donc reconstruit à partir du fichier du jour de chaque source, sans calcul de différentiel.</p>
+<p>Le retard reste visible grâce à <code>exploit.last_updated_at</code> et au statut <code>rejected</code> dans <code>transform_runs</code> : une donnée en retard se voit, elle ne se dégrade pas en silence.</p>
+
+<h3>6.3 Outbox et relais</h3>
+<p>Ce mécanisme règle le problème de la <b>double écriture</b> : écrire en DB et publier sur le broker ne peut pas être atomique. Le composant écrit donc lui-même, dans <b>sa</b> transaction, la donnée, son log et l'event dans <code>outbox</code>. Le relais ne fait que lire l'outbox, publier sur le broker et marquer la ligne comme publiée.</p>
+<div class="note"><b>L'outbox n'écrit jamais les logs.</b> La donnée, le log et l'intention de publier sont atomiques : soit les trois existent, soit aucun. La livraison est <i>at-least-once</i>, donc les consommateurs doivent être idempotents.</div>
+<pre>-- relais (boucle)
+SELECT * FROM outbox WHERE published_at IS NULL ORDER BY id FOR UPDATE SKIP LOCKED;
+-- publish(event) → broker
+UPDATE outbox SET published_at = now() WHERE id = :id;</pre>
+
+<h3>6.4 Events</h3>
+<table>
+<tr><th>Event</th><th>Émis par</th><th>Quand</th><th>Consommé par</th></tr>
+<tr><td><code>fichier_ingere</code></td><td>EL</td><td>Fichier déposé et journalisé (triplet source, date du pull, hash inédit)</td><td>Tout composant qui doit être notifié (observabilité…)</td></tr>
+<tr><td><code>pull_termine</code></td><td>EL</td><td>Fin d'une exécution de l'EL, toutes sources traitées</td><td>TL</td></tr>
+<tr><td><code>gold_modifie</code></td><td>TL</td><td>Le contenu d'une table gold a réellement changé</td><td>Tout composant qui doit être notifié</td></tr>
+</table>
+
+<h3>6.5 Exposition en ligne (applis à terre)</h3>
+<ol>
+<li>L'application consommatrice s'authentifie auprès de l'IdP (via le reverse proxy) en <i>client credentials</i> et reçoit un token OIDC qui porte les scopes de son rôle.</li>
+<li>Elle appelle l'API avec ce token. L'API vérifie les scopes (endpoints et projection de colonnes autorisés) et lit le gold.</li>
+</ol>
+<p><b>Autorisation : RBAC au niveau de l'application.</b> DATA FAN identifie l'application qui l'appelle, pas l'utilisateur final. L'authentification de l'utilisateur auprès de son application est un autre appel, auquel DATA FAN ne participe pas : il n'y a donc pas deux mécanismes pour la même ressource. Chaque rôle applicatif donne droit à une liste d'endpoints et à une projection de colonnes. En MVP, une clé d'API correspond à un rôle ; en cible, la même logique passe par les scopes OIDC. Le filtrage par utilisateur (par exemple, un chef ne voit que son unité) reste à la charge de l'application consommatrice : le faire dans DATA FAN demanderait de propager l'identité de l'utilisateur (<i>token exchange</i>) et serait incompatible avec la réplication par snapshot complet.</p>
+<p><b>ETag.</b> L'<code>ETag</code> est le <code>content_hash</code> de la table gold, stocké dans <code>exploit</code>. C'est un <b>ETag faible</b> (<code>W/"…"</code>) : il garantit le même contenu, pas les mêmes octets, puisque la réponse peut être compressée ou non et que la projection dépend du rôle. <code>If-None-Match</code> compare de façon faible, donc les <b>304</b> fonctionnent de la même manière. Ce hash est calculé par le TL à l'étape gold (6.2), jamais par l'API au moment de la requête. Pour un endpoint qui joint plusieurs tables, c'est le hash des <code>content_hash</code> concaténés. Cela vaut aussi pour les endpoints filtrés, car un ETag est rattaché à son URL. Le hash doit être stable : colonnes explicites, <code>ORDER BY</code> sur la clé, sérialisation fixe, par exemple :</p>
+<pre>SELECT md5(string_agg(t::text, '|' ORDER BY t.pk))
+FROM (SELECT pk, col_a, col_b FROM gold.personnels) AS t;</pre>
+<p>La lecture d'<code>exploit</code> et celle du gold se font <b>dans la même transaction en REPEATABLE READ</b>, pour ne jamais renvoyer des données neuves avec un ETag périmé (le TL met à jour gold et <code>exploit</code> dans une seule transaction). Déroulé :</p>
+<ol>
+<li>Lecture par clé primaire dans <code>exploit</code>.</li>
+<li>Si l'ETag reçu est identique : <b>304 Not Modified</b>.</li>
+<li>Sinon : exécution de la requête (filtrée le cas échéant), puis <b>200</b> avec le nouvel ETag.</li>
+</ol>
+
+<h3>6.6 Réplication (applis embarquées)</h3>
+<p>La réplication se fait en <b>pull à travers l'API</b>, sans worker qui pousse les données :</p>
+<ol>
+<li>Quand le lien est disponible, l'agent de synchro appelle les <b>mêmes endpoints que les applis à terre</b> (<code>/grades</code>, <code>/unites</code>, <code>/personnels</code>), <b>sans filtre</b>, avec <code>If-None-Match: &lt;hash connu&gt;</code>. Une réponse sans filtre est déjà un snapshot complet : pas de pagination, et l'ETag couvre toute la table. Il n'y a donc qu'une seule API, un seul calcul d'ETag et une seule règle d'autorisation.</li>
+<li>L'API applique la règle de 6.5 : si l'ETag est identique, elle répond <b>304 Not Modified</b> (presque rien ne transite). Sinon, elle renvoie le snapshot complet avec son nouvel <code>ETag</code>.</li>
+<li>L'agent charge le snapshot dans une table temporaire, puis fait un <b>rename/swap en une seule transaction</b>. L'appli ne voit jamais de table vide.</li>
+</ol>
+<p>Les snapshots ne sont <b>pas paginés</b>, mais ils sont <b>compressés</b> (gzip ou zstd, en-tête <code>Content-Encoding</code>). Toutes les réponses portent <code>Cache-Control: private</code> : le contenu dépend de la projection du rôle appelant, alors que l'ETag est celui de la table, donc un cache intermédiaire ne doit pas servir la réponse d'un rôle à un autre.</p>
+<p><b>Pourquoi le pull.</b> En push, un worker de DATA FAN devrait écrire dans la base de chaque appli embarquée. Le pull évite cela et apporte quatre avantages :</p>
+<ul>
+<li><b>Aucun identifiant des bases tierces</b> : DATA FAN n'écrit dans aucun système distant, il n'a donc pas besoin de leurs accès.</li>
+<li><b>Pas de logique de retry</b> : si le lien satellite est coupé, DATA FAN n'a rien à mettre en file d'attente ni à retenter. C'est l'agent qui rappellera à la prochaine fenêtre de connexion.</li>
+<li><b>Pas de suivi des versions à bord</b> : DATA FAN n'a pas besoin d'une table indiquant quelle version des données chaque système possède. Chaque agent connaît son propre ETag et le présente dans <code>If-None-Match</code>, si bien que DATA FAN ne garde aucun état sur ses consommateurs.</li>
+<li><b>Un seul point d'entrée et une seule authentification</b> (l'API) : c'est plus simple à faire valider en environnement militaire.</li>
+</ul>
+<p><b>Pourquoi un snapshot complet plutôt qu'un delta.</b> Les volumes sont faibles. Un snapshot est idempotent : le recharger donne le même résultat. Il se répare aussi tout seul : une synchro ratée ou une base locale abîmée est corrigée au snapshot suivant, sans traitement particulier.</p>
+
+<h2>7. Décisions figées</h2>
+<ol>
+<li>Bronze dans S3, silver et gold dans un seul Postgres, un schéma par couche.</li>
+<li>Ordre d'écriture S3 → DB → event, avec idempotence par (source, date du pull, hash du contenu). Pull quotidien de toutes les sources, même sans changement.</li>
+<li>Outbox transactionnelle pour tous les events. Le relais ne fait que publier.</li>
+<li>Pas de SCD2 : historique métier par les dates des sources, historique technique reconstructible depuis le bronze.</li>
+<li>NID comme clé interne, jamais exposé. <code>uid</code> stocké uniquement pour l'exposition, et seulement vers les consommateurs autorisés à voir des données de personnes.</li>
+<li>Consommateurs en lecture seule.</li>
+<li><b>Réplication en pull, snapshot complet compressé</b>, swap atomique. Si une mesure montre que la taille × la fréquence dépasse la capacité du lien satellite, on passe dans l'ordre au découpage en partitions, puis au diff binaire entre snapshots, et seulement en dernier recours au delta ligne par ligne.</li>
+<li>Broker et découplage justifiés par l'évolutivité et la résilience, pas par la charge d'ingestion (sources à faible volume).</li>
+<li><b>LDAP</b> comme source de la correspondance NID ↔ <code>uid</code>. L'<code>uid</code> seul est la clé de personne exposée dans le gold ; le NID reste interne.</li>
+<li><b>Validation en tout ou rien</b> par fichier, avec rapport de rejet exhaustif (table <code>rejects</code>). Le TL prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là) ; un fichier invalide, une erreur entre sources ou une source manquante rejette tout le run, sans repli (ADR 0001).</li>
+<li><b>Extraits complets uniquement</b> : pas de delta côté sources.</li>
+<li><b>Lineage</b> via la table de liaison <code>transform_run_inputs</code> (un run silver consomme N fichiers) et la version des mappings enregistrée dans <code>transform_runs</code> (ADR 0002).</li>
+<li><b>ETag faible (<code>W/"…"</code>) = <code>content_hash</code></b>, lu dans la même transaction REPEATABLE READ que les données. Il vaut aussi pour la réplication.</li>
+<li><b>Journal atomique avec la donnée :</b> un run silver réussi écrit le silver et son journal dans une seule transaction ; seul le rapport d'un run rejeté s'écrit à part.</li>
+<li><b>Gold à la date du pull</b>, et <code>exploit.last_updated_at</code> mis à jour à chaque run réussi : c'est la fraîcheur de la plateforme. Une table <code>personnels</code> unique, minimisée par une projection de colonnes par consommateur dans l'API.</li>
+<li><b>RBAC au niveau de l'application</b> : clé d'API par rôle en MVP, scopes OIDC en <i>client credentials</i> en cible. Pas de filtrage par utilisateur dans DATA FAN.</li>
+</ol>
+
+<h2>8. Cadrage MVP <span class="tag">cible : fin janvier 2027</span></h2>
+<h3>Dans le périmètre</h3>
+<ol>
+<li><b>3 sources</b> en CSV simulés : <b>Gouv</b> (grades, unités ; format libre, calqué sur un arrêté : libellé long, abréviation, code), <b>SI RH</b> (personnels par NID, avec grade et affectation datée) et <b>LDAP</b> (export : uid et NID, relation 1:1 : un seul compte nominatif par NID).</li>
+<li><b>EL</b> : script séquentiel, pull quotidien de chaque source, S3 → <code>ingestion_runs</code>, avec idempotence par (source, date du pull, hash).</li>
+<li><b>TL silver</b> : personne, grade, unité, affectation (dates fournies par la source), avec harmonisation des codes grade et unité par des mappings versionnés dans le dépôt.</li>
+<li><b>Un consommateur fictif</b>, nommé, avec sa projection de colonnes sur <code>/personnels</code>.</li>
+<li><b>TL gold</b> : une table <code>personnels</code> (indexée par <code>uid</code>), plus les référentiels grades et unités, à la date du pull. Mise à jour de <code>exploit</code> à chaque run réussi.</li>
+<li><b>API</b> : <code>GET /grades</code>, <code>/unites</code>, <code>/personnels</code>, avec ETag faible (<code>W/"…"</code>), réponses compressées (gzip ou zstd, en-tête <code>Content-Encoding</code>) et <code>Cache-Control: private</code>. Une clé d'API par rôle applicatif, associée à la liste des endpoints autorisés et à une projection de colonnes (préfigure les scopes OIDC en <i>client credentials</i>).</li>
+</ol>
+<h3>Hors périmètre (post-MVP)</h3>
+<p>Broker, outbox et relais, IdP, reverse proxy, agent de synchro, PAr, UI d'admin, observabilité avancée, BI.</p>
+<h3>Le MVP est fini quand</h3>
+<ul>
+<li><code>docker compose up</code> puis une commande unique exécutent tout le pipeline.</li>
+<li>Deux exécutions successives le même jour donnent le même résultat (idempotence).</li>
+<li>L'API renvoie le gold. Un pull dont le contenu n'a pas changé met à jour <code>exploit.last_updated_at</code> sans changer le <code>content_hash</code> : l'API continue de répondre <b>304</b>.</li>
+<li>Une modification d'une affectation en cours à la date du pull est reflétée dans le silver et le gold, change le <code>content_hash</code> dans <code>exploit</code>, et l'API renvoie alors la nouvelle donnée (<b>200</b>, nouvel ETag).</li>
+<li>Chaque table gold est traçable jusqu'aux fichiers sources (via <code>transform_run_inputs</code>) et à la version des mappings utilisée.</li>
+<li>Un fichier contenant une ligne invalide est rejeté en entier ; le rapport de rejet liste toutes les erreurs, et le silver, le gold et <code>exploit</code> restent inchangés, y compris pour les autres sources.</li>
+</ul>
+
+<h2>9. Calendrier</h2>
+<table>
+<tr><th>Période</th><th>Objectif</th></tr>
+<tr><td>Jusqu'à mi-janvier</td><td>Formation pratique : un mini-pipeline bronze → silver → gold écrit à la main, sans IA, pour savoir juger ce qu'elle produit. Puis rédaction des ADR.</td></tr>
+<tr><td>Fin janvier</td><td>MVP terminé (section 8).</td></tr>
+<tr><td>Février → avril</td><td>Post-MVP : outbox et broker, IdP et reverse proxy, agent de synchro, PAr, UI d'admin, observabilité.</td></tr>
+<tr><td>14 mai</td><td>Projet fini, mémoire et soutenance.</td></tr>
+</table>
+
+<h2>10. Points ouverts</h2>
+<ul>
+<li><b>Format réel</b> des sources et règles de correspondance des grades et unités : à documenter dans des ADR au fil de l'implémentation.</li>
+<li><b>Traitement des rejets :</b> qui reçoit le rapport de rejet (table <code>rejects</code>) et qui corrige la donnée à la source.</li>
+<li>Vérifier dans l'export LDAP réel comment se distinguent les adresses fonctionnelles (NID absent, objectClass ou OU dédiée), pour ne pas les traiter comme des lignes invalides.</li>
+<li><b>Pseudonymisation (post-MVP)</b> : remplacer l'<code>uid</code> exposé par un pseudonyme dérivé du NID (par exemple <code>HMAC(NID, secret)</code>, éventuellement propre à chaque consommateur), transmis aux applications par un claim Keycloak. Le NID seul ne pseudonymise rien : c'est un identifiant direct.</li>
+<li><b>Cadre juridique</b> : faire valider le traitement par le délégué à la protection des données (inscription au registre, AIPD éventuelle, cadre applicable : RGPD ou traitements intéressant la défense).</li>
+</ul>
+</main>
+</body>
+</html>
