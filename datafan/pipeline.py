@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 import boto3
 from botocore.config import Config
@@ -20,7 +21,12 @@ GOUV_IDENTITY_VERSION = "gouv-identity-v1"
 PIPELINE_LOCK = 0x4441544146414E
 
 
-def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, tuple[int, str]]:
+class IngestionInput(NamedTuple):
+    run_id: int
+    s3_path: str
+
+
+def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput]:
     try:
         s3.head_bucket(Bucket=bucket)
     except ClientError as error:
@@ -51,12 +57,13 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, tuple[int, str
         if entry is None:
             entry = conn.execute(
                 """SELECT run_id, s3_path FROM ingestion_runs
-                   WHERE source = %s AND pull_date = %s AND content_hash = %s""",
+                   WHERE source = %s AND pull_date = %s AND content_hash = %s
+                     AND status = 'success'""",
                 (source, pull_date, content_hash),
             ).fetchone()
             if entry is None:
-                raise RuntimeError(f"Ingestion introuvable pour {source} à la date {pull_date}")
-        inputs[source] = entry
+                raise RuntimeError(f"Ingestion réussie introuvable pour {source} à la date {pull_date}")
+        inputs[source] = IngestionInput(*entry)
     return inputs
 
 
@@ -78,8 +85,8 @@ def read_grades(contents):
     return grades.values()
 
 
-def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, tuple[int, str]]):
-    _, gouv_key = inputs["gouv"]
+def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput]):
+    gouv_key = inputs["gouv"].s3_path
     with s3.get_object(Bucket=bucket, Key=gouv_key)["Body"] as contents:
         grades = read_grades(contents.read())
 
@@ -97,7 +104,7 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, tuple[int, str
         run_id = cursor.fetchone()[0]
         cursor.executemany(
             "INSERT INTO transform_run_inputs (transform_run_id, ingestion_run_id) VALUES (%s, %s)",
-            [(run_id, ingestion_run_id) for ingestion_run_id, _ in inputs.values()],
+            [(run_id, entry.run_id) for entry in inputs.values()],
         )
     return run_id
 

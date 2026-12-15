@@ -196,12 +196,12 @@ class SameDayGradesEndToEnd(GradesComposeCase):
             original = gouv.read_bytes()
             self.run_pull(sources, PULL_DATE)
             self.assert_grade_label("Grade un")
-            entries_a = self.ingestion_entries(PULL_DATE)
+            original_entries = self.ingestion_entries(PULL_DATE)
 
             gouv.write_bytes(original.replace(b"Grade un", b"Grade revise"))
             self.run_pull(sources, PULL_DATE)
             self.assert_grade_label("Grade revise")
-            self.restore_original_and_assert(sources, PULL_DATE, original, entries_a)
+            self.restore_original_and_assert(sources, PULL_DATE, original, original_entries)
 
     def test_reprend_apres_une_revision_invalide_en_restaurant_l_originale(self):
         pull_date = "2027-01-16"
@@ -211,13 +211,21 @@ class SameDayGradesEndToEnd(GradesComposeCase):
             original = gouv.read_bytes()
             self.run_pull(sources, pull_date)
             self.assert_grade_label("Grade un")
-            entries_a = self.ingestion_entries(pull_date)
+            original_entries = self.ingestion_entries(pull_date)
+            publication_query = (
+                "SELECT json_build_object("
+                "'silver', (SELECT json_agg(g ORDER BY code) FROM silver.grades AS g), "
+                "'gold', (SELECT json_agg(g ORDER BY code) FROM gold.grades AS g), "
+                "'exploit', (SELECT row_to_json(e) FROM exploit AS e WHERE table_name = 'grades'))"
+            )
+            publication_before = self.query(publication_query)
 
             gouv.write_bytes(original.replace(b"Grade un", b""))
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, pull_date)
+            self.assertEqual(self.query(publication_query), publication_before)
             self.assert_grade_label("Grade un")
-            self.restore_original_and_assert(sources, pull_date, original, entries_a)
+            self.restore_original_and_assert(sources, pull_date, original, original_entries)
 
 
 if __name__ == "__main__":
