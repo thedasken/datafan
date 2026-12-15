@@ -142,7 +142,7 @@ svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <tr><th>Composant</th><th>Rôle</th><th>MVP</th></tr>
 <tr><td>Extract load (EL)</td><td>Récupère chaque jour l'extrait de chaque source (pull quotidien) et le dépose tel quel dans S3. Écrit le journal d'ingestion.</td><td>Oui, en script</td></tr>
 <tr><td>S3 · bronze</td><td>Stockage brut, immuable et rejouable. Chemin <code>source/date/sha256.ext</code>. S3 auto-hébergé.</td><td>Oui</td></tr>
-<tr><td>TL · étape silver</td><td>Lit le bronze, prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là), valide chaque fichier en tout ou rien, rapproche (MDM, avec les mappings versionnés dans le dépôt) et charge dans le schéma <code>silver</code> en une transaction, avec son journal de run.</td><td>Oui</td></tr>
+<tr><td>TL · étape silver</td><td>Lit dans le bronze les extraits fournis pour le pull courant, valide chaque fichier en tout ou rien, rapproche (MDM, avec les mappings versionnés dans le dépôt) et charge dans le schéma <code>silver</code> en une transaction, avec son journal de run.</td><td>Oui</td></tr>
 <tr><td>TL · étape gold</td><td>SQL au sein de Postgres (<code>INSERT … SELECT</code> depuis silver). Produit les référentiels (grades, unités) et la table <code>personnels</code>, à la date de référence. Lancé après chaque run silver réussi.</td><td>Oui</td></tr>
 <tr><td>PostgreSQL</td><td>Schémas <code>silver</code> et <code>gold</code>, plus les tables de pilotage (<code>ingestion_runs</code>, <code>transform_runs</code>, <code>transform_run_inputs</code>, <code>rejects</code>, <code>exploit</code>, <code>outbox</code>).</td><td>Oui (sans outbox)</td></tr>
 <tr><td>Outbox + relais</td><td>Publication fiable des events vers le broker.</td><td>Non</td></tr>
@@ -162,7 +162,7 @@ svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <li><b>MDM :</b> le rapprochement des personnels se fait par jointure sur le NID (déterministe, donc trivial). Le vrai travail d'harmonisation porte sur les <b>référentiels</b>, quand le même grade ou la même unité est codé différemment selon la source (« MAJ », « MJR », « Major »). Ces <b>mappings</b> sont des fichiers versionnés dans le dépôt ; chaque run silver enregistre la version utilisée (voir <a href="docs/adr/0002-version-des-mappings-dans-le-lineage.md">ADR 0002</a>).</li>
 <li><b>Pas de SCD2.</b> L'historique métier est conservé avec les dates fournies par les sources (<code>date_debut</code>, <code>date_fin</code> sur les affectations et les parcours). Le silver est reconstruit à chaque run.</li>
 <li><b>Validation en tout ou rien :</b> une seule ligne invalide fait rejeter <b>tout le fichier</b>. Mieux vaut une donnée en retard qu'une donnée altérée. Les erreurs sont listées exhaustivement dans la table <code>rejects</code>, pour que la source corrige tout en une fois.</li>
-<li><b>Silver = fichier du jour de chaque source, ou rien.</b> Le TL prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là). Si un seul de ces fichiers est invalide ou manquant, <b>tout le run est rejeté</b> : aucune source n'est mise à jour, pas même celles dont le fichier est valide. Il n'y a pas de repli sur un fichier précédent. La source fautive doit être corrigée. Une incohérence entre sources (affectation SI RH vers une unité absente de Gouv), enregistrée avec <code>scope = 'cross_source'</code>, rejette aussi le run entier. Un run rejeté laisse le silver, le gold et <code>exploit</code> inchangés. Détail en 6.2.</li>
+<li><b>Silver = fichier du jour de chaque source, ou rien.</b> Le TL utilise les extraits fournis par chaque source pour le pull courant. Si un seul de ces fichiers est invalide ou manquant, <b>tout le run est rejeté</b> : aucune source n'est mise à jour, pas même celles dont le fichier est valide. Il n'y a pas de repli sur un fichier précédent. La source fautive doit être corrigée. Une incohérence entre sources (affectation SI RH vers une unité absente de Gouv), enregistrée avec <code>scope = 'cross_source'</code>, rejette aussi le run entier. Un run rejeté laisse le silver, le gold et <code>exploit</code> inchangés. Détail en 6.2.</li>
 </ul>
 <p><b>Règles de rapprochement LDAP ↔ SI RH</b></p>
 <table>
@@ -196,10 +196,10 @@ svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <h3>6.1 Ingestion (EL)</h3>
 <ol>
 <li>Chaque jour, l'EL va chercher l'extrait de <b>chaque source</b>, même si son contenu n'a pas changé depuis la veille.</li>
-<li>Il calcule le hash. Si le triplet (<code>source</code>, <code>pull_date</code>, hash) existe déjà dans <code>ingestion_runs</code>, il ne fait rien (idempotence : relancer le même jour est sans effet). Un fichier identique à celui de la veille est donc réingéré, sous la date du jour.</li>
-<li>Il dépose le fichier dans S3, <b>en premier</b> et hors transaction.</li>
-<li>Il ouvre <b>une transaction</b> qui insère la ligne dans <code>ingestion_runs</code> et la ligne <code>fichier_ingere</code> dans <code>outbox</code>.</li>
-<li>Une fois toutes les sources traitées, y compris si l'une d'elles a échoué, il insère <code>pull_termine</code> (avec la <code>pull_date</code>) dans <code>outbox</code>. Toute exécution de l'EL se termine ainsi, qu'il s'agisse du pull quotidien ou d'un nouveau pull après correction d'une source.</li>
+<li>Il calcule le hash. Si le triplet (<code>source</code>, <code>pull_date</code>, hash) existe déjà dans <code>ingestion_runs</code>, il réutilise la ligne d'ingestion et l'objet bronze existants pour ce pull. Un fichier identique à celui de la veille est donc réingéré, sous la date du jour.</li>
+<li>Pour un triplet inédit, il dépose le fichier dans S3, <b>en premier</b> et hors transaction.</li>
+<li>Pour ce nouveau dépôt, il journalise l'ingestion. En cible, la même transaction ajoute <code>fichier_ingere</code> dans <code>outbox</code>.</li>
+<li>Une fois toutes les sources traitées, y compris si l'une d'elles a échoué, l'EL transmet au TL la date du pull et les références d'ingestion retenues pour ce pull. En cible, l'événement <code>pull_termine</code> porte ces informations.</li>
 </ol>
 <p>L'ordre S3 → DB → event garantit qu'aucun log ne pointe vers un fichier absent. Si le pipeline plante entre deux étapes, il reste au pire un fichier orphelin dans S3, sans conséquence. Il suffit de relancer.</p>
 <p>Réingérer chaque jour un fichier identique crée des doublons dans le bronze. C'est voulu : toutes les sources portent la même date, et <code>exploit</code> reflète la vérification du jour. À ces volumes, le coût de stockage est négligeable.</p>
@@ -208,7 +208,7 @@ svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <h3>6.2 Transformation (TL)</h3>
 <ol>
 <li>Déclenchement : une fois le pull terminé, et non à chaque fichier. En cible, par l'event <code>pull_termine</code> ; en MVP, par l'enchaînement direct du script. Déclencher à chaque <code>fichier_ingere</code> lancerait un run dès le premier fichier du jour, avant l'arrivée des autres sources, et produirait des rejets inutiles.</li>
-<li><b>Étape silver, tout ou rien.</b> Le TL prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là) et valide chaque fichier <b>exhaustivement</b> : il ne s'arrête pas à la première erreur. Une seule ligne invalide fait rejeter tout le fichier, <b>et donc tout le run</b>. Une incohérence entre sources rejette aussi le run entier.
+<li><b>Étape silver, tout ou rien.</b> Le TL utilise les extraits fournis par chaque source pour le pull courant et valide chaque fichier <b>exhaustivement</b> : il ne s'arrête pas à la première erreur. Une seule ligne invalide fait rejeter tout le fichier, <b>et donc tout le run</b>. Une incohérence entre sources rejette aussi le run entier.
 <ul>
 <li><b>Run réussi</b> : <b>une seule transaction</b> écrit le silver, <code>transform_runs</code> (statut <code>success</code>, <code>mapping_version</code>) et <code>transform_run_inputs</code>. Donnée et journal sont atomiques, comme le veut le principe de 6.3.</li>
 <li><b>Run rejeté</b> (fichier invalide, erreur entre sources ou source manquante) : rollback de l'écriture du silver, qui reste inchangé, puis une <b>transaction séparée</b> écrit <code>transform_runs</code> (statut <code>rejected</code>), <code>transform_run_inputs</code> et <code>rejects</code>. Le rapport de rejet survit ainsi au rollback.</li>
@@ -219,9 +219,9 @@ svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 </ol>
 <p><b>Pas de repli</b> (voir <a href="docs/adr/0001-pas-de-repli-sur-fichier-precedent.md">ADR 0001</a>).</p>
 <ul>
-<li>Le TL prend toujours <b>le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là)</b>. S'il est invalide, le run est rejeté et rien n'est mis à jour : ni le silver, ni le gold, ni <code>exploit</code>. Le TL ne se rabat jamais sur un fichier plus ancien, pour ne pas combiner une source corrigée et une source restée en arrière.</li>
-<li>Un run silver exige un fichier de <b>chaque source à la date du pull</b>. S'il en manque un (source indisponible ce jour-là), le run est rejeté : une ligne <code>rejects</code> avec <code>scope = 'missing_source'</code> nomme la source absente, rien n'est mis à jour, et le retard se voit dans <code>exploit.last_updated_at</code>.</li>
-<li>Le blocage cesse quand la source livre un fichier corrigé (nouveau hash, donc nouvelle ingestion et nouveau run) ou, pour un code inconnu, quand on ajoute le mapping et qu'on relance le TL sur le même bronze.</li>
+<li>Le TL utilise <b>l'extrait fourni par chaque source pour le pull courant</b>. S'il est invalide, le run est rejeté et rien n'est mis à jour : ni le silver, ni le gold, ni <code>exploit</code>. Le TL ne se rabat jamais sur un fichier plus ancien, pour ne pas combiner une source corrigée et une source restée en arrière.</li>
+<li>Un run silver exige un fichier de <b>chaque source pour le pull courant</b>. S'il en manque un (source indisponible ce jour-là), le run est rejeté : une ligne <code>rejects</code> avec <code>scope = 'missing_source'</code> nomme la source absente, rien n'est mis à jour, et le retard se voit dans <code>exploit.last_updated_at</code>.</li>
+<li>Le blocage cesse quand la source livre un extrait valide. Un contenu déjà archivé le même jour réutilise son ingestion d'origine. Pour un code inconnu, le blocage cesse quand on ajoute le mapping et qu'on relance le TL sur le même bronze.</li>
 <li>Les <code>rejects</code> gardent la portée de l'erreur : <code>scope = 'file'</code> pour une ligne invalide dans un fichier, <code>scope = 'cross_source'</code> pour une incohérence entre sources (par exemple une affectation SI RH vers une unité absente de Gouv), <code>scope = 'missing_source'</code> pour une source sans fichier à la date du pull. Dans les deux premiers cas, l'<code>ingestion_run_id</code> de la ligne fautive est conservé pour la traçabilité.</li>
 </ul>
 <p>Les deux étapes sont séparées, ce qui permet de reconstruire le gold, par exemple après une modification de ses règles, sans relancer le silver.</p>
@@ -240,7 +240,7 @@ UPDATE outbox SET published_at = now() WHERE id = :id;</pre>
 <table>
 <tr><th>Event</th><th>Émis par</th><th>Quand</th><th>Consommé par</th></tr>
 <tr><td><code>fichier_ingere</code></td><td>EL</td><td>Fichier déposé et journalisé (triplet source, date du pull, hash inédit)</td><td>Tout composant qui doit être notifié (observabilité…)</td></tr>
-<tr><td><code>pull_termine</code></td><td>EL</td><td>Fin d'une exécution de l'EL, toutes sources traitées</td><td>TL</td></tr>
+<tr><td><code>pull_termine</code></td><td>EL</td><td>Fin d'une exécution de l'EL, avec la date du pull et les références d'ingestion retenues</td><td>TL</td></tr>
 <tr><td><code>gold_modifie</code></td><td>TL</td><td>Le contenu d'une table gold a réellement changé</td><td>Tout composant qui doit être notifié</td></tr>
 </table>
 
@@ -288,7 +288,7 @@ FROM (SELECT pk, col_a, col_b FROM gold.personnels) AS t;</pre>
 <li><b>Réplication en pull, snapshot complet compressé</b>, swap atomique. Si une mesure montre que la taille × la fréquence dépasse la capacité du lien satellite, on passe dans l'ordre au découpage en partitions, puis au diff binaire entre snapshots, et seulement en dernier recours au delta ligne par ligne.</li>
 <li>Broker et découplage justifiés par l'évolutivité et la résilience, pas par la charge d'ingestion (sources à faible volume).</li>
 <li><b>LDAP</b> comme source de la correspondance NID ↔ <code>uid</code>. L'<code>uid</code> seul est la clé de personne exposée dans le gold ; le NID reste interne.</li>
-<li><b>Validation en tout ou rien</b> par fichier, avec rapport de rejet exhaustif (table <code>rejects</code>). Le TL prend le fichier de chaque source à la date du pull (le plus récent s'il y en a plusieurs ce jour-là) ; un fichier invalide, une erreur entre sources ou une source manquante rejette tout le run, sans repli (ADR 0001).</li>
+<li><b>Validation en tout ou rien</b> par fichier, avec rapport de rejet exhaustif (table <code>rejects</code>). Le TL utilise les extraits fournis pour le pull courant. Un fichier invalide, une erreur entre sources ou une source manquante rejette tout le run (ADR 0001).</li>
 <li><b>Extraits complets uniquement</b> : pas de delta côté sources.</li>
 <li><b>Lineage</b> via la table de liaison <code>transform_run_inputs</code> (un run silver consomme N fichiers) et la version des mappings enregistrée dans <code>transform_runs</code> (ADR 0002).</li>
 <li><b>ETag faible (<code>W/"…"</code>) = <code>content_hash</code></b>, lu dans la même transaction REPEATABLE READ que les données. Il vaut aussi pour la réplication.</li>

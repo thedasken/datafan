@@ -43,10 +43,10 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
-Pour lancer les tests de bout en bout des grades, utiliser la commande ci-dessous. Elle crée un projet Compose temporaire avec ses propres volumes et son propre port HTTP, puis les supprime en fin de test.
+Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Chaque pull request lance la même commande qu’en local.
 
 ```sh
-python3 -m unittest discover -s tests -p test_grades_e2e.py -v
+just test-e2e
 ```
 
 ## Contribuer
