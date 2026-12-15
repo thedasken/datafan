@@ -10,9 +10,9 @@ DATA FAN est une plateforme souveraine qui centralise et harmonise les référen
 
 ## Développement local
 
-L’environnement local comprend SeaweedFS pour le stockage S3 et PostgreSQL pour la base de données.
+L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. La première tranche publie le référentiel des grades à partir de trois extraits simulés.
 
-1. Installer Docker avec Compose, `just` et OpenSSL.
+1. Installer Docker avec Compose, `just` et OpenSSL. Python 3.14 permet de lancer les tests d’intégration depuis l’hôte.
 2. Lancer `just generate-secrets`. Reporter les trois valeurs affichées dans un fichier local `.env` à la racine.
 
    | Variable | Valeur |
@@ -22,12 +22,32 @@ L’environnement local comprend SeaweedFS pour le stockage S3 et PostgreSQL pou
    | `POSTGRES_PASSWORD` | Valeur affichée pour « PostgreSQL Password » |
    | `POSTGRES_USER` | `datafan` |
    | `POSTGRES_DB` | `datafan` |
+   | `COMPOSE_PROJECT_NAME` | Un nom propre à ce checkout, par exemple `datafan-grades` |
 
-   Garder le fichier `.env` en local, hors du suivi Git.
+   Garder le fichier `.env` en local, hors du suivi Git. Pour la démonstration locale, ajouter les rôles fictifs suivants dans le même fichier.
 
-3. Lancer `docker compose config -q` pour valider la configuration, puis `just up` pour démarrer les services. Vérifier leur état avec `just ps`.
+   ```dotenv
+   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"sans-grades":{"key":"cle-factice-sans-grades","endpoints":[]}}'
+   ```
+
+3. Lancer `docker compose config -q` pour valider la configuration, puis `docker compose up -d --build --wait` pour démarrer les services. Vérifier leur état avec `just ps`.
+4. Lancer le pull et consulter les grades publiés.
+
+   ```sh
+   docker compose run --rm --no-deps -T -v "$PWD/examples/grades:/sources:ro" api \
+     python -m datafan.pipeline --date 2027-01-15 --sources /sources
+   curl -fsS -H 'X-API-Key: cle-factice-grades' http://127.0.0.1:8000/grades
+   ```
+
+   La réponse contient les deux grades fictifs `G1` et `G2`. Les [exemples CSV](examples/grades) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. La tranche charge les lignes de type `grade` dans le silver puis dans le gold. Les trois extraits complets sont conservés dans le bronze.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
+
+Pour lancer les tests de bout en bout des grades, utiliser la commande ci-dessous. Elle crée un projet Compose temporaire avec ses propres volumes et son propre port HTTP, puis les supprime en fin de test.
+
+```sh
+python3 -m unittest discover -s tests -p test_grades_e2e.py -v
+```
 
 ## Contribuer
 

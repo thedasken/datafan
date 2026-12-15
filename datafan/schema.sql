@@ -1,0 +1,49 @@
+CREATE SCHEMA IF NOT EXISTS silver;
+CREATE SCHEMA IF NOT EXISTS gold;
+
+CREATE TABLE IF NOT EXISTS ingestion_runs (
+    run_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source text NOT NULL,
+    pull_date date NOT NULL,
+    s3_path text NOT NULL,
+    content_hash text NOT NULL,
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    status text NOT NULL,
+    UNIQUE (source, pull_date, content_hash)
+);
+
+CREATE TABLE IF NOT EXISTS transform_runs (
+    run_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    stage text NOT NULL CHECK (stage IN ('silver', 'gold')),
+    pull_date date NOT NULL,
+    parent_run_id bigint REFERENCES transform_runs (run_id),
+    mapping_version text,
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    status text NOT NULL,
+    error_count integer NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS transform_run_inputs (
+    transform_run_id bigint NOT NULL REFERENCES transform_runs (run_id),
+    ingestion_run_id bigint NOT NULL REFERENCES ingestion_runs (run_id),
+    PRIMARY KEY (transform_run_id, ingestion_run_id)
+);
+
+CREATE TABLE IF NOT EXISTS silver.grades (
+    code text PRIMARY KEY,
+    abreviation text NOT NULL,
+    libelle text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gold.grades (
+    code text PRIMARY KEY,
+    abreviation text NOT NULL,
+    libelle text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exploit (
+    table_name text PRIMARY KEY,
+    last_updated_at timestamptz NOT NULL,
+    content_hash text NOT NULL,
+    run_id bigint NOT NULL REFERENCES transform_runs (run_id)
+);

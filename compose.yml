@@ -2,7 +2,6 @@ services:
 
   s3:
     image: chrislusf/seaweedfs:4.54
-    container_name: datafan-s3
     restart: unless-stopped
     command: ["mini", "-dir=/data"]
     environment:
@@ -21,7 +20,6 @@ services:
 
   db:
     image: postgres:18-trixie
-    container_name: datafan-db
     restart: unless-stopped
     shm_size: 128mb
     environment:
@@ -36,6 +34,33 @@ services:
       timeout: 10s
     volumes:
       - db-data:/var/lib/postgresql
+    networks:
+      - datafan
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-datafan}
+      POSTGRES_DB: ${POSTGRES_DB:-datafan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Variable not set}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Variable not set}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Variable not set}
+      DATAFAN_S3_URL: http://s3:8333
+      DATAFAN_BRONZE_BUCKET: datafan-bronze
+      DATAFAN_API_ROLES: ${DATAFAN_API_ROLES:-}
+    ports:
+      - "127.0.0.1:${DATAFAN_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     networks:
       - datafan
 
