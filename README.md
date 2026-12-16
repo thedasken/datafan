@@ -61,6 +61,8 @@ Les dates utilisent le format `AAAA-MM-JJ`. Une affectation est courante de sa d
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
+### Tests de bout en bout
+
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
 
 ```sh

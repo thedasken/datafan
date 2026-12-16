@@ -139,7 +139,7 @@ def rebuild_gold(conn, pull_date, silver_run_id):
                VALUES ('gold', %s, %s, 'success') RETURNING run_id""",
             (pull_date, silver_run_id),
         ).fetchone()[0]
-        snapshots = {}
+        snapshot_queries = {}
         for table_name in GOUV_REFERENTIELS.values():
             gold = sql.Identifier("gold", table_name)
             silver = sql.Identifier("silver", table_name)
@@ -150,7 +150,7 @@ def rebuild_gold(conn, pull_date, silver_run_id):
                        SELECT code, abreviation, libelle FROM {}"""
                 ).format(gold, silver)
             )
-            snapshots[table_name] = SELECT_GOLD_REFERENTIEL.format(gold)
+            snapshot_queries[table_name] = SELECT_GOLD_REFERENTIEL.format(gold)
 
         conn.execute("DELETE FROM gold.personnels")
         conn.execute(
@@ -167,8 +167,8 @@ def rebuild_gold(conn, pull_date, silver_run_id):
                WHERE p.uid IS NOT NULL""",
             (pull_date, pull_date),
         )
-        snapshots["personnels"] = SELECT_GOLD_PERSONNELS
-        for table_name, select_rows in snapshots.items():
+        snapshot_queries["personnels"] = SELECT_GOLD_PERSONNELS
+        for table_name, select_rows in snapshot_queries.items():
             rows = conn.execute(select_rows).fetchall()
             content_hash = hashlib.sha256(
                 json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

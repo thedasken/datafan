@@ -91,9 +91,9 @@ class GradesComposeCase(unittest.TestCase):
         )
 
     def request_grades(self, key=None):
-        return self.request_referentiel("/grades", key)
+        return self.request_snapshot("/grades", key)
 
-    def request_referentiel(self, endpoint, key):
+    def request_snapshot(self, endpoint, key):
         headers = {"X-API-Key": key} if key is not None else {}
         try:
             response = urlopen(Request(f"{self.api}{endpoint}", headers=headers), timeout=10)
@@ -159,14 +159,14 @@ class GradesEndToEnd(GradesComposeCase):
                     )
             with self.subTest(endpoint=f"/{name}"):
                 self.assertEqual(
-                    self.request_referentiel(f"/{name}", f"cle-factice-{name}"),
+                    self.request_snapshot(f"/{name}", f"cle-factice-{name}"),
                     (200, expected),
                 )
 
     def test_acces_aux_unites_refuse_au_role_grades(self):
         key = "cle-factice-grades"
         self.assertEqual(self.request_grades(key), (200, EXPECTED_GRADES))
-        status, body = self.request_referentiel("/unites", key)
+        status, body = self.request_snapshot("/unites", key)
         self.assertEqual(status, 403)
         self.assertEqual(set(body), {"detail"})
         self.assertIsInstance(body["detail"], str)
@@ -219,7 +219,7 @@ class GradesEndToEnd(GradesComposeCase):
 class FirstUnitsPublicationEndToEnd(GradesComposeCase):
     def test_unites_indisponibles_jusqua_la_premiere_publication(self):
         key = "cle-factice-unites"
-        self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+        self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
 
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
@@ -228,7 +228,7 @@ class FirstUnitsPublicationEndToEnd(GradesComposeCase):
             gouv.write_text(original.replace("Unité un", ""), encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+            self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
 
             grades_only = "".join(
                 line for line in original.splitlines(keepends=True)
@@ -239,29 +239,29 @@ class FirstUnitsPublicationEndToEnd(GradesComposeCase):
                 "nid,code_grade,code_unite,date_debut,date_fin\n", encoding="utf-8"
             )
             self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_referentiel("/unites", key), (200, []))
+            self.assertEqual(self.request_snapshot("/unites", key), (200, []))
 
 
 class PersonnelsEndToEnd(GradesComposeCase):
     def test_publie_les_personnels_rapproches_et_leur_affectation_courante(self):
         key = "cle-factice-annuaire"
-        self.assertEqual(self.request_referentiel("/personnels", key)[0], 503)
+        self.assertEqual(self.request_snapshot("/personnels", key)[0], 503)
 
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
             si_rh = sources / "si_rh.csv"
             si_rh.write_text(
                 "nid,code_grade,code_unite,date_debut,date_fin\n"
-                "NID-FICTIF-1,RH-G1,RH-U1,date-invalide,\n",
+                "NID-FICTIF-1,RH-G1,RH-U1,20270115,\n",
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(RuntimeError, "SI RH"):
+            with self.assertRaisesRegex(RuntimeError, "Date d’affectation SI RH au format AAAA-MM-JJ"):
                 self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_referentiel("/personnels", key)[0], 503)
+            self.assertEqual(self.request_snapshot("/personnels", key)[0], 503)
 
             si_rh.write_text("nid,code_grade,code_unite,date_debut,date_fin\n", encoding="utf-8")
             self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_referentiel("/personnels", key), (200, []))
+            self.assertEqual(self.request_snapshot("/personnels", key), (200, []))
 
             si_rh.write_text(
                 "nid,code_grade,code_unite,date_debut,date_fin\n"
@@ -292,18 +292,18 @@ class PersonnelsEndToEnd(GradesComposeCase):
             expected = [{"uid": "f.demo", "code_grade": "G1", "code_unite": "U1"}]
             self.assertEqual(self.query("SELECT json_agg(p) FROM gold.personnels AS p"), expected)
             # L'affectation reste courante le jour de sa date de fin.
-            self.assertEqual(self.request_referentiel("/personnels", key), (200, expected))
+            self.assertEqual(self.request_snapshot("/personnels", key), (200, expected))
             self.assertEqual(
-                self.request_referentiel("/personnels", "cle-factice-uid"),
+                self.request_snapshot("/personnels", "cle-factice-uid"),
                 (200, [{"uid": "f.demo"}]),
             )
             for denied_key in ("cle-factice-grades", "cle-factice-hors-projection"):
                 self.assertEqual(
-                    self.request_referentiel("/personnels", denied_key),
+                    self.request_snapshot("/personnels", denied_key),
                     (403, {"detail": "Accès aux personnels interdit"}),
                 )
             for name, referentiel in (("grades", EXPECTED_GRADES), ("unites", EXPECTED_UNITES)):
-                self.assertEqual(self.request_referentiel(f"/{name}", f"cle-factice-{name}"), (200, referentiel))
+                self.assertEqual(self.request_snapshot(f"/{name}", f"cle-factice-{name}"), (200, referentiel))
             self.assertEqual(self.query(
                 "SELECT json_build_array(g.stage, s.status, s.error_count, g.pull_date, "
                 "g.run_id = (SELECT max(run_id) FROM transform_runs WHERE stage = 'gold')) "
@@ -313,7 +313,7 @@ class PersonnelsEndToEnd(GradesComposeCase):
             ), ["gold", "success", 0, PULL_DATE, True])
 
             self.run_pull(sources, "2027-01-17")
-            self.assertEqual(self.request_referentiel("/personnels", key), (
+            self.assertEqual(self.request_snapshot("/personnels", key), (
                 200, [{"uid": "f.demo", "code_grade": "G1", "code_unite": None}],
             ))
 

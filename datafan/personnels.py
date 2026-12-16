@@ -60,6 +60,8 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels):
             date_fin = date.fromisoformat(fin) if fin else None
         except ValueError as error:
             raise ValueError(f"Date d’affectation SI RH invalide à la ligne {line}") from error
+        if date_debut.isoformat() != debut or (date_fin is not None and date_fin.isoformat() != fin):
+            raise ValueError(f"Date d’affectation SI RH au format AAAA-MM-JJ attendue à la ligne {line}")
         if date_fin is not None and date_fin < date_debut:
             raise ValueError(f"Fin d’affectation SI RH antérieure au début à la ligne {line}")
         affectations.append((nid, code_unite, date_debut, date_fin))
