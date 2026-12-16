@@ -68,10 +68,11 @@ class GradesComposeCase(unittest.TestCase):
         cls.api = f'http://{cls.compose("port", "api", "8000")}'
 
     @classmethod
-    def run_pull(cls, sources, pull_date, *, container_name=None):
+    def run_pull(cls, sources, pull_date, *, container_name=None, lock_timeout_ms=None):
         lifecycle_args = ("--name", container_name) if container_name else ("--rm",)
+        postgres_args = ("-e", f"PGOPTIONS=-c lock_timeout={lock_timeout_ms}ms") if lock_timeout_ms else ()
         cls.compose(
-            "run", *lifecycle_args, "--no-deps", "-T", "-v", f"{sources}:/sources:ro",
+            "run", *lifecycle_args, *postgres_args, "--no-deps", "-T", "-v", f"{sources}:/sources:ro",
             "api", "python", "-m", "datafan.pipeline", "--date", pull_date,
             "--sources", "/sources",
         )
@@ -351,24 +352,26 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
         self.assertEqual(self.request_grades("cle-factice-grades"), published)
 
 
-class ConcurrentBronzeIngestionEndToEnd(BronzeIngestionCase):
-    def test_deux_pulls_concurrents_partagent_les_memes_ingestions(self):
-        pull_date = "2027-01-17"
+class ConcurrentBronzeIngestionCase(BronzeIngestionCase):
+    def run_concurrent_pulls(self, pull_date, *, second_lock_timeout_ms=None):
         container_name = f"{self.project}-pull-concurrent"
         state_command = [
             "docker", "ps", "--all", "--filter", f"name=^/{container_name}$", "--format", "{{.State}}",
         ]
+        # Pour provoquer l'échec, laisser le premier pull bloqué jusqu'à la sortie du second.
+        observed_states = ("exited",) if second_lock_timeout_ms else ("running", "exited")
         with ThreadPoolExecutor(max_workers=2) as executor:
             with self.pause_pull_before_ldap(executor, pull_date) as first:
                 second = executor.submit(
                     self.run_pull, SOURCES, pull_date, container_name=container_name,
+                    lock_timeout_ms=second_lock_timeout_ms,
                 )
                 deadline = monotonic() + 30
                 # Le conteneur reste observable même si le second pull se termine entre deux contrôles.
                 while True:
                     second_finished = second.done()
                     state = subprocess.check_output(state_command, env=self.env, text=True, timeout=10).strip()
-                    if state in ("running", "exited"):
+                    if state in observed_states:
                         break
                     if second_finished:
                         second.result()
@@ -377,15 +380,37 @@ class ConcurrentBronzeIngestionEndToEnd(BronzeIngestionCase):
                         self.fail("Le second pull n'a pas démarré pendant le premier")
                     sleep(0.1)
                 self.assertFalse(first.done())
-            retry_needed = False
+            failures = []
             for attempt in (first, second):
                 try:
                     attempt.result(timeout=60)
-                except RuntimeError:
-                    retry_needed = True
+                except RuntimeError as error:
+                    failures.append(error)
 
-        if retry_needed:
+        if failures:
             self.run_pull(SOURCES, pull_date)
+        return failures
+
+
+class ConcurrentBronzeIngestionEndToEnd(ConcurrentBronzeIngestionCase):
+    def test_deux_pulls_concurrents_partagent_les_memes_ingestions(self):
+        pull_date = "2027-01-17"
+        self.run_concurrent_pulls(pull_date)
+        self.assert_bronze_ingestion(pull_date)
+        self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED_GRADES))
+
+
+class FailedConcurrentBronzeIngestionEndToEnd(ConcurrentBronzeIngestionCase):
+    def test_relance_apres_un_echec_concurrent_deja_termine(self):
+        pull_date = "2027-01-19"
+        failures = self.run_concurrent_pulls(pull_date, second_lock_timeout_ms=250)
+
+        self.assertEqual(len(failures), 1)
+        self.assertRegex(str(failures[0]), r"psycopg\.errors\.LockNotAvailable: .*lock timeout")
+        self.assertEqual(self.query(
+            "SELECT count(*) FROM transform_runs "
+            f"WHERE pull_date = DATE '{pull_date}' AND stage = 'gold' AND status = 'success'"
+        ), 2)  # Une publication pour le premier pull et une pour la relance.
         self.assert_bronze_ingestion(pull_date)
         self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED_GRADES))
 
