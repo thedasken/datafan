@@ -1,8 +1,6 @@
 import argparse
-import csv
 from datetime import date
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -15,10 +13,12 @@ from psycopg import sql
 
 from datafan.db import SELECT_GOLD_PERSONNELS, SELECT_GOLD_REFERENTIEL, connect
 from datafan.personnels import read_ldap, read_si_rh
+from datafan.validation import Reject, SOURCE_LABELS, read_rows
 
 
 SOURCES = ("gouv", "si_rh", "ldap")
 GOUV_REFERENTIELS = {"grade": "grades", "unite": "unites"}
+GOUV_COLUMNS = ("type", "code", "abreviation", "libelle")
 # Serialize publication across the separate silver and gold transactions.
 PIPELINE_LOCK = 0x4441544146414E
 
@@ -26,6 +26,10 @@ PIPELINE_LOCK = 0x4441544146414E
 class IngestionInput(NamedTuple):
     run_id: int
     s3_path: str
+
+
+class PullRejected(Exception):
+    pass
 
 
 def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput]:
@@ -38,7 +42,10 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
 
     inputs = {}
     for source in SOURCES:
-        contents = (sources_dir / f"{source}.csv").read_bytes()
+        try:
+            contents = (sources_dir / f"{source}.csv").read_bytes()
+        except FileNotFoundError:
+            continue
         content_hash = hashlib.sha256(contents).hexdigest()
         key = f"{source}/{pull_date}/{content_hash}.csv"
         try:
@@ -69,25 +76,62 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
     return inputs
 
 
-def read_referentiels(contents: bytes) -> dict[str, dict[str, tuple[str, str, str]]]:
-    reader = csv.DictReader(io.StringIO(contents.decode("utf-8-sig"), newline=""), strict=True)
-    if reader.fieldnames != ["type", "code", "abreviation", "libelle"]:
-        raise ValueError("En-tête Gouv attendu : type,code,abreviation,libelle")
-
+def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
-    for row in reader:
-        row_type = row["type"]
-        code, abreviation, libelle = row["code"], row["abreviation"], row["libelle"]
-        if (
-            None in row or not code or not abreviation or not libelle
-            or row_type not in GOUV_REFERENTIELS
-        ):
-            raise ValueError(f"Ligne Gouv invalide : {reader.line_num}")
-        referentiel = referentiels[GOUV_REFERENTIELS[row_type]]
-        if code in referentiel:
-            raise ValueError(f"Code de {row_type} Gouv en double à la ligne {reader.line_num}")
-        referentiel[code] = (code, abreviation, libelle)
+    seen_codes: set[tuple[str, str]] = set()
+    for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects):
+        row_type, code, abreviation, libelle = row.values
+        table = GOUV_REFERENTIELS.get(row_type)
+        if table is None:
+            rejects.append(row.reject(
+                "unknown_type",
+                f"Ligne Gouv invalide à la ligne {row.line_number} : type attendu grade ou unite",
+            ))
+        missing = [field for field, value in zip(GOUV_COLUMNS[1:], row.values[1:]) if not value]
+        if missing:
+            rejects.append(row.reject(
+                "required_value",
+                f"Ligne Gouv invalide à la ligne {row.line_number} : champs manquants {', '.join(missing)}",
+            ))
+        if table is None or not code:
+            continue
+        key = (table, code)
+        if key in seen_codes:
+            rejects.append(row.reject(
+                "duplicate_code", f"Code de {row_type} Gouv en double à la ligne {row.line_number}",
+            ))
+            continue
+        seen_codes.add(key)
+        if not missing:
+            referentiels[table][code] = (code, abreviation, libelle)
     return referentiels
+
+
+def record_silver_run(
+    cursor, pull_date, mapping_version, inputs: dict[str, IngestionInput], rejects: list[Reject],
+):
+    cursor.execute(
+        """INSERT INTO transform_runs (stage, pull_date, mapping_version, status, error_count)
+           VALUES ('silver', %s, %s, %s, %s) RETURNING run_id""",
+        (pull_date, mapping_version, "rejected" if rejects else "success", len(rejects)),
+    )
+    run_id = cursor.fetchone()[0]
+    cursor.executemany(
+        "INSERT INTO transform_run_inputs (transform_run_id, ingestion_run_id) VALUES (%s, %s)",
+        [(run_id, entry.run_id) for entry in inputs.values()],
+    )
+    if rejects:
+        cursor.executemany(
+            """INSERT INTO rejects
+               (transform_run_id, ingestion_run_id, scope, source, line_number, raw_line, rule, detail)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            [
+                (run_id, None if r.scope == "missing_source" else inputs[r.source].run_id,
+                 r.scope, r.source, r.line_number, r.raw_line, r.rule, r.detail)
+                for r in rejects
+            ],
+        )
+    return run_id
 
 
 def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput]):
@@ -96,10 +140,25 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
             return contents.read()
 
     mappings = json.loads(Path(__file__).with_name("mappings.json").read_text(encoding="utf-8"))
-    referentiels = read_referentiels(read_source("gouv"))
-    comptes = read_ldap(read_source("ldap"))
-    personnels, affectations = read_si_rh(read_source("si_rh"), comptes, mappings, referentiels)
+    rejects = [
+        Reject(source, "missing_source", f"Extrait {SOURCE_LABELS[source]} manquant", "missing_source")
+        for source in SOURCES if source not in inputs
+    ]
+    referentiels = read_referentiels(read_source("gouv"), rejects) if "gouv" in inputs else None
+    # Les références SI RH ne peuvent être vérifiées que contre un extrait Gouv valide.
+    gouv_valid = not any(reject.source == "gouv" for reject in rejects)
+    comptes = read_ldap(read_source("ldap"), rejects) if "ldap" in inputs else {}
+    personnels, affectations = (), ()
+    if "si_rh" in inputs:
+        personnels, affectations = read_si_rh(
+            read_source("si_rh"), comptes, mappings, referentiels if gouv_valid else None, rejects,
+        )
+    if rejects:
+        with conn.transaction(), conn.cursor() as cursor:
+            run_id = record_silver_run(cursor, pull_date, mappings["version"], inputs, rejects)
+        raise PullRejected(f"Run silver {run_id} rejeté ({len(rejects)} rejet(s)) — {rejects[0].detail}")
 
+    assert referentiels is not None
     with conn.transaction(), conn.cursor() as cursor:
         cursor.execute("DELETE FROM silver.affectations")
         cursor.execute("DELETE FROM silver.personnels")
@@ -119,17 +178,7 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
                VALUES (%s, %s, %s, %s)""",
             affectations,
         )
-        cursor.execute(
-            """INSERT INTO transform_runs (stage, pull_date, mapping_version, status)
-               VALUES ('silver', %s, %s, 'success') RETURNING run_id""",
-            (pull_date, mappings["version"]),
-        )
-        run_id = cursor.fetchone()[0]
-        cursor.executemany(
-            "INSERT INTO transform_run_inputs (transform_run_id, ingestion_run_id) VALUES (%s, %s)",
-            [(run_id, entry.run_id) for entry in inputs.values()],
-        )
-    return run_id
+        return record_silver_run(cursor, pull_date, mappings["version"], inputs, rejects)
 
 
 def rebuild_gold(conn, pull_date, silver_run_id):
@@ -204,7 +253,10 @@ def main():
     parser.add_argument("--date", type=date.fromisoformat, required=True, help="Date du pull (AAAA-MM-JJ)")
     parser.add_argument("--sources", type=Path, required=True, help="Répertoire des trois extraits CSV")
     args = parser.parse_args()
-    run_pull(args.date, args.sources)
+    try:
+        run_pull(args.date, args.sources)
+    except PullRejected as error:
+        raise SystemExit(str(error)) from None
 
 
 if __name__ == "__main__":

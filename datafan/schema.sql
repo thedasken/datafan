@@ -29,6 +29,26 @@ CREATE TABLE IF NOT EXISTS transform_run_inputs (
     PRIMARY KEY (transform_run_id, ingestion_run_id)
 );
 
+CREATE TABLE IF NOT EXISTS rejects (
+    reject_id bigint GENERATED ALWAYS AS IDENTITY,
+    transform_run_id bigint NOT NULL REFERENCES transform_runs (run_id),
+    ingestion_run_id bigint,
+    scope text NOT NULL CHECK (scope IN ('file', 'cross_source', 'missing_source')),
+    source text NOT NULL,
+    line_number integer CHECK (line_number > 0),
+    raw_line text,
+    rule text NOT NULL,
+    detail text NOT NULL,
+    PRIMARY KEY (transform_run_id, reject_id),
+    FOREIGN KEY (transform_run_id, ingestion_run_id)
+        REFERENCES transform_run_inputs (transform_run_id, ingestion_run_id),
+    CHECK (
+        (scope = 'missing_source' AND ingestion_run_id IS NULL
+            AND line_number IS NULL AND raw_line IS NULL)
+        OR (scope <> 'missing_source' AND ingestion_run_id IS NOT NULL)
+    )
+);
+
 CREATE TABLE IF NOT EXISTS silver.grades (
     code text PRIMARY KEY,
     abreviation text NOT NULL,
