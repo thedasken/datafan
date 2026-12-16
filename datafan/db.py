@@ -1,6 +1,12 @@
 import os
 
 import psycopg
+from psycopg import sql
+
+
+SELECT_GOLD_REFERENTIEL = sql.SQL(
+    'SELECT code, abreviation, libelle FROM {} ORDER BY code COLLATE "C"'
+)
 
 
 def connect(*, autocommit=False):

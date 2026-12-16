@@ -14,10 +14,21 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "examples" / "grades"
 PULL_DATE = "2027-01-15"
-EXPECTED = [
+EXPECTED_GRADES = [
     {"code": "G1", "abreviation": "A1", "libelle": "Grade un"},
     {"code": "G2", "abreviation": "A2", "libelle": "Grade deux"},
 ]
+
+EXPECTED_UNITES = [
+    {"code": "U1", "abreviation": "A1", "libelle": "Unité un"},
+    {"code": "U2", "abreviation": "A2", "libelle": "Unité deux"},
+]
+
+# SHA-256 des triplets des fixtures, ordonnés par code et encodés en JSON UTF-8 compact.
+EXPECTED_GOLD_HASHES = {
+    "grades": "33448a2d8b955eb7f0936f7813e75486c27db409255959c975bcb4d607d0c56a",
+    "unites": "de0ce743ffed536435a0ca94405b69da81ba1614b9fe3981c912ff538603a8f9",
+}
 
 
 class GradesComposeCase(unittest.TestCase):
@@ -44,6 +55,7 @@ class GradesComposeCase(unittest.TestCase):
             "DATAFAN_API_PORT": "0",
             "DATAFAN_API_ROLES": json.dumps({
                 "grades": {"key": "cle-factice-grades", "endpoints": ["/grades"]},
+                "unites": {"key": "cle-factice-unites", "endpoints": ["/unites"]},
                 "sans-grades": {"key": "cle-factice-sans-grades", "endpoints": []},
             }),
         }
@@ -60,9 +72,12 @@ class GradesComposeCase(unittest.TestCase):
         )
 
     def request_grades(self, key=None):
+        return self.request_referentiel("/grades", key)
+
+    def request_referentiel(self, endpoint, key):
         headers = {"X-API-Key": key} if key is not None else {}
         try:
-            response = urlopen(Request(f"{self.api}/grades", headers=headers), timeout=10)
+            response = urlopen(Request(f"{self.api}{endpoint}", headers=headers), timeout=10)
         except HTTPError as error:
             response = error
         with response:
@@ -107,14 +122,30 @@ class GradesEndToEnd(GradesComposeCase):
                 self.assertEqual(row["content_hash"], hashlib.sha256(expected_bytes).hexdigest())
                 self.assertEqual(bytes.fromhex(objects[row["s3_path"]]), expected_bytes)
 
-    def test_grades_identiques_du_silver_jusqua_http(self):
-        for table in ("silver.grades", "gold.grades"):
-            with self.subTest(table=table):
+    def test_referentiels_identiques_du_silver_jusqua_http(self):
+        for name, expected in (("grades", EXPECTED_GRADES), ("unites", EXPECTED_UNITES)):
+            for schema in ("silver", "gold"):
+                with self.subTest(referentiel=name, schema=schema):
+                    self.assertEqual(
+                        self.query(f"SELECT json_agg(r ORDER BY code) FROM {schema}.{name} AS r"),
+                        expected,
+                    )
+            with self.subTest(endpoint=f"/{name}"):
                 self.assertEqual(
-                    self.query(f"SELECT json_agg(g ORDER BY code) FROM {table} AS g"),
-                    EXPECTED,
+                    self.request_referentiel(f"/{name}", f"cle-factice-{name}"),
+                    (200, expected),
                 )
-        self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED))
+
+    def test_acces_aux_unites_refuse_au_role_grades(self):
+        key = "cle-factice-grades"
+        self.assertEqual(self.request_grades(key), (200, EXPECTED_GRADES))
+        status, body = self.request_referentiel("/unites", key)
+        self.assertEqual(status, 403)
+        self.assertEqual(set(body), {"detail"})
+        self.assertIsInstance(body["detail"], str)
+        for unite in EXPECTED_UNITES:
+            for value in unite.values():
+                self.assertNotIn(value, body["detail"])
 
     def test_acces_aux_grades_selon_le_role_applicatif(self):
         cases = [
@@ -135,20 +166,22 @@ class GradesEndToEnd(GradesComposeCase):
     def test_fraicheur_et_lineage_du_gold(self):
         runs = self.query(
             "SELECT json_agg(r ORDER BY run_id) FROM "
-            "(SELECT run_id, stage, status, parent_run_id FROM transform_runs) AS r"
+            "(SELECT run_id, stage, status, parent_run_id, mapping_version FROM transform_runs) AS r"
         )
         self.assertEqual([(run["stage"], run["status"]) for run in runs], [
             ("silver", "success"), ("gold", "success"),
         ])
         silver, gold = runs
         self.assertIsNone(silver["parent_run_id"])
+        self.assertEqual(silver["mapping_version"], "gouv-identity-v2")
         self.assertEqual(gold["parent_run_id"], silver["run_id"])
-        freshness = self.query("SELECT json_agg(e) FROM exploit AS e")
-        self.assertEqual(len(freshness), 1)
-        self.assertEqual(freshness[0]["table_name"], "grades")
-        self.assertEqual(freshness[0]["run_id"], gold["run_id"])
-        self.assertTrue(freshness[0]["last_updated_at"])
-        self.assertRegex(freshness[0]["content_hash"], r"^[0-9a-f]{64}$")
+        freshness = self.query("SELECT json_agg(e ORDER BY table_name) FROM exploit AS e")
+        self.assertEqual([entry["table_name"] for entry in freshness], ["grades", "unites"])
+        for entry in freshness:
+            with self.subTest(table=entry["table_name"]):
+                self.assertEqual(entry["run_id"], gold["run_id"])
+                self.assertTrue(entry["last_updated_at"])
+                self.assertEqual(entry["content_hash"], EXPECTED_GOLD_HASHES[entry["table_name"]])
         self.assertEqual(self.query(
             "SELECT json_agg(i.source ORDER BY i.source) FROM transform_run_inputs t "
             "JOIN ingestion_runs i ON i.run_id = t.ingestion_run_id "
@@ -156,11 +189,34 @@ class GradesEndToEnd(GradesComposeCase):
         ), ["gouv", "ldap", "si_rh"])
 
 
+class FirstUnitsPublicationEndToEnd(GradesComposeCase):
+    def test_unites_indisponibles_jusqua_la_premiere_publication(self):
+        key = "cle-factice-unites"
+        self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            gouv = sources / "gouv.csv"
+            original = gouv.read_text(encoding="utf-8")
+            gouv.write_text(original.replace("Unité un", ""), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
+                self.run_pull(sources, PULL_DATE)
+            self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+
+            grades_only = "".join(
+                line for line in original.splitlines(keepends=True)
+                if not line.startswith("unite,")
+            )
+            gouv.write_text(grades_only, encoding="utf-8")
+            self.run_pull(sources, PULL_DATE)
+            self.assertEqual(self.request_referentiel("/unites", key), (200, []))
+
+
 class SameDayGradesEndToEnd(GradesComposeCase):
     def assert_grade_label(self, label):
         status, grades = self.request_grades("cle-factice-grades")
         self.assertEqual(status, 200)
-        self.assertEqual(grades, [{**EXPECTED[0], "libelle": label}, EXPECTED[1]])
+        self.assertEqual(grades, [{**EXPECTED_GRADES[0], "libelle": label}, EXPECTED_GRADES[1]])
 
     def ingestion_entries(self, pull_date):
         return self.query(

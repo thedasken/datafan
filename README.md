@@ -10,7 +10,7 @@ DATA FAN est une plateforme souveraine qui centralise et harmonise les référen
 
 ## Développement local
 
-L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. La première tranche publie le référentiel des grades à partir de trois extraits simulés.
+L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. Le pipeline publie les référentiels des grades et des unités à partir de trois extraits simulés.
 
 1. Installer Docker avec Compose, `just` et OpenSSL. Python 3.14 permet de lancer les tests d’intégration depuis l’hôte.
 2. Lancer `just generate-secrets`. Reporter les trois valeurs affichées dans un fichier local `.env` à la racine.
@@ -27,23 +27,30 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
    Garder le fichier `.env` en local, hors du suivi Git. Pour la démonstration locale, ajouter les rôles fictifs suivants dans le même fichier.
 
    ```dotenv
-   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"sans-grades":{"key":"cle-factice-sans-grades","endpoints":[]}}'
+   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"unites":{"key":"cle-factice-unites","endpoints":["/unites"]}}'
    ```
 
 3. Lancer `docker compose config -q` pour valider la configuration, puis `docker compose up -d --build --wait` pour démarrer les services. Vérifier leur état avec `just ps`.
-4. Lancer le pull et consulter les grades publiés.
+4. Lancer le pull et consulter les référentiels publiés.
 
    ```sh
    docker compose run --rm --no-deps -T -v "$PWD/examples/grades:/sources:ro" api \
      python -m datafan.pipeline --date 2027-01-15 --sources /sources
    curl -fsS -H 'X-API-Key: cle-factice-grades' http://127.0.0.1:8000/grades
+   curl -fsS -H 'X-API-Key: cle-factice-unites' http://127.0.0.1:8000/unites
    ```
 
-   La réponse contient les deux grades fictifs `G1` et `G2`. Les [exemples CSV](examples/grades) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. La tranche charge les lignes de type `grade` dans le silver puis dans le gold. Les trois extraits complets sont conservés dans le bronze.
+   Les réponses contiennent les grades fictifs `G1` et `G2` et les unités fictives `U1` et `U2`. Les [exemples CSV](examples/grades) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. Le pipeline charge les lignes de type `grade` et `unite` dans le silver, puis publie les deux référentiels dans le même run gold. Les trois extraits complets sont conservés dans le bronze.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
-Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Chaque pull request lance la même commande qu’en local.
+Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
+
+```sh
+python3 -m unittest tests.test_grades_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
+```
+
+Lancer la suite complète sur les changements finaux. Chaque pull request exécute la même commande.
 
 ```sh
 just test-e2e
@@ -51,7 +58,7 @@ just test-e2e
 
 ## Contribuer
 
-1. **Périmètre et tests.** Lire les critères d’acceptation du ticket MVP avant d’implémenter une fonctionnalité. Vérifier les comportements à la frontière de bout en bout, du pull de CSV simulés aux réponses HTTP.
+1. **Périmètre et tests.** Lire les critères d’acceptation du ticket MVP avant d’implémenter une fonctionnalité. Vérifier les comportements à la frontière de bout en bout, du pull de CSV simulés aux réponses HTTP. Pour un nouvel endpoint gold, partir d’une base vierge et tester la réponse après l’échec du premier pull, puis après une première publication réussie avec un résultat vide si ce cas est valide.
 2. **Vocabulaire.** Utiliser les termes du domaine dans le code, les tests et les tickets. Le NID reste interne à DATA FAN. L’`uid` est la seule clé de personne exposée aux consommateurs autorisés. [Glossaire](GLOSSARY.md)
 3. **Transformation.** Avant de modifier la sélection des extraits ou la traçabilité, vérifier les décisions sur le rejet de run et la version des mappings. [ADR 0001 sur les extraits du jour](docs/adr/0001-pas-de-repli-sur-fichier-precedent.md) · [ADR 0002 sur le lineage des mappings](docs/adr/0002-version-des-mappings-dans-le-lineage.md)
 4. **Agents.** Consulter les instructions du dépôt pour le suivi des tickets, les labels de triage et la lecture de la documentation du domaine. [AGENTS.md](AGENTS.md)

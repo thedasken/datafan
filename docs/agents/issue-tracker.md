@@ -2,6 +2,10 @@
 
 Issues and specs for this repo live in GitHub Issues for `thedasken/datafan`. Use the `gh` CLI for tracker operations.
 
+## Implement a ticket
+
+Select the target branch before editing. When the checkout is on the default branch and the user has left the target open, create a `feat/<topic>` branch and commit the implementation there.
+
 ## Conventions
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
