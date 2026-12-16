@@ -53,6 +53,26 @@ CREATE TABLE IF NOT EXISTS gold.unites (
     libelle text NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS silver.personnels (
+    nid text PRIMARY KEY,
+    uid text UNIQUE,
+    code_grade text NOT NULL REFERENCES silver.grades (code)
+);
+
+CREATE TABLE IF NOT EXISTS silver.affectations (
+    nid text NOT NULL REFERENCES silver.personnels (nid),
+    code_unite text NOT NULL REFERENCES silver.unites (code),
+    date_debut date NOT NULL,
+    date_fin date CHECK (date_fin >= date_debut),
+    PRIMARY KEY (nid, date_debut)
+);
+
+CREATE TABLE IF NOT EXISTS gold.personnels (
+    uid text PRIMARY KEY,
+    code_grade text NOT NULL,
+    code_unite text
+);
+
 CREATE TABLE IF NOT EXISTS exploit (
     table_name text PRIMARY KEY,
     last_updated_at timestamptz NOT NULL,

@@ -28,10 +28,11 @@ EXPECTED_UNITES = [
     {"code": "U2", "abreviation": "A2", "libelle": "Unité deux"},
 ]
 
-# SHA-256 des triplets des fixtures, ordonnés par code et encodés en JSON UTF-8 compact.
+# SHA-256 des triplets des fixtures, ordonnés par code ou uid et encodés en JSON UTF-8 compact.
 EXPECTED_GOLD_HASHES = {
     "grades": "33448a2d8b955eb7f0936f7813e75486c27db409255959c975bcb4d607d0c56a",
     "unites": "de0ce743ffed536435a0ca94405b69da81ba1614b9fe3981c912ff538603a8f9",
+    "personnels": "b68101bf4e1245b9e96f62bf62a3a6d5cc09c0bb1a278df47e565304efe699e6",
 }
 
 
@@ -61,6 +62,18 @@ class GradesComposeCase(unittest.TestCase):
                 "grades": {"key": "cle-factice-grades", "endpoints": ["/grades"]},
                 "unites": {"key": "cle-factice-unites", "endpoints": ["/unites"]},
                 "sans-grades": {"key": "cle-factice-sans-grades", "endpoints": []},
+                "Annuaire Démo": {
+                    "key": "cle-factice-annuaire", "endpoints": ["/personnels"],
+                    "projection": ["uid", "code_grade", "code_unite"],
+                },
+                "uid-seul": {
+                    "key": "cle-factice-uid", "endpoints": ["/personnels"],
+                    "projection": ["uid"],
+                },
+                "hors-projection": {
+                    "key": "cle-factice-hors-projection", "endpoints": ["/personnels"],
+                    "projection": ["uid", "nid"],
+                },
             }),
         }
         cls.addClassCleanup(cls.compose, "down", "-v", "--remove-orphans")
@@ -78,9 +91,9 @@ class GradesComposeCase(unittest.TestCase):
         )
 
     def request_grades(self, key=None):
-        return self.request_referentiel("/grades", key)
+        return self.request_snapshot("/grades", key)
 
-    def request_referentiel(self, endpoint, key):
+    def request_snapshot(self, endpoint, key):
         headers = {"X-API-Key": key} if key is not None else {}
         try:
             response = urlopen(Request(f"{self.api}{endpoint}", headers=headers), timeout=10)
@@ -146,14 +159,14 @@ class GradesEndToEnd(GradesComposeCase):
                     )
             with self.subTest(endpoint=f"/{name}"):
                 self.assertEqual(
-                    self.request_referentiel(f"/{name}", f"cle-factice-{name}"),
+                    self.request_snapshot(f"/{name}", f"cle-factice-{name}"),
                     (200, expected),
                 )
 
     def test_acces_aux_unites_refuse_au_role_grades(self):
         key = "cle-factice-grades"
         self.assertEqual(self.request_grades(key), (200, EXPECTED_GRADES))
-        status, body = self.request_referentiel("/unites", key)
+        status, body = self.request_snapshot("/unites", key)
         self.assertEqual(status, 403)
         self.assertEqual(set(body), {"detail"})
         self.assertIsInstance(body["detail"], str)
@@ -187,10 +200,10 @@ class GradesEndToEnd(GradesComposeCase):
         ])
         silver, gold = runs
         self.assertIsNone(silver["parent_run_id"])
-        self.assertEqual(silver["mapping_version"], "gouv-identity-v2")
+        self.assertEqual(silver["mapping_version"], "gouv-si-rh-v1")
         self.assertEqual(gold["parent_run_id"], silver["run_id"])
         freshness = self.query("SELECT json_agg(e ORDER BY table_name) FROM exploit AS e")
-        self.assertEqual([entry["table_name"] for entry in freshness], ["grades", "unites"])
+        self.assertEqual([entry["table_name"] for entry in freshness], ["grades", "personnels", "unites"])
         for entry in freshness:
             with self.subTest(table=entry["table_name"]):
                 self.assertEqual(entry["run_id"], gold["run_id"])
@@ -206,7 +219,7 @@ class GradesEndToEnd(GradesComposeCase):
 class FirstUnitsPublicationEndToEnd(GradesComposeCase):
     def test_unites_indisponibles_jusqua_la_premiere_publication(self):
         key = "cle-factice-unites"
-        self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+        self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
 
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
@@ -215,15 +228,116 @@ class FirstUnitsPublicationEndToEnd(GradesComposeCase):
             gouv.write_text(original.replace("Unité un", ""), encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+            self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
 
             grades_only = "".join(
                 line for line in original.splitlines(keepends=True)
                 if not line.startswith("unite,")
             )
             gouv.write_text(grades_only, encoding="utf-8")
+            (sources / "si_rh.csv").write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n", encoding="utf-8"
+            )
             self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_referentiel("/unites", key), (200, []))
+            self.assertEqual(self.request_snapshot("/unites", key), (200, []))
+
+
+class PersonnelsEndToEnd(GradesComposeCase):
+    def test_publie_les_personnels_rapproches_et_leur_affectation_courante(self):
+        key = "cle-factice-annuaire"
+        self.assertEqual(self.request_snapshot("/personnels", key)[0], 503)
+
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            si_rh = sources / "si_rh.csv"
+            si_rh.write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n"
+                "NID-FICTIF-1,RH-G1,RH-U1,20270115,\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "Date d’affectation SI RH au format AAAA-MM-JJ"):
+                self.run_pull(sources, PULL_DATE)
+            self.assertEqual(self.request_snapshot("/personnels", key)[0], 503)
+
+            si_rh.write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n"
+                "NID-FICTIF-1,RH-G1,RH-U1,2027-01-15,\n"
+                "NID-FICTIF-1,RH-G1,RH-U2,2027-01-15,\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "SI RH en double à la ligne 3") as error:
+                self.run_pull(sources, PULL_DATE)
+            self.assertNotIn("NID-FICTIF-1", str(error.exception))
+
+            si_rh.write_text("nid,code_grade,code_unite,date_debut,date_fin\n", encoding="utf-8")
+            self.run_pull(sources, PULL_DATE)
+            self.assertEqual(self.request_snapshot("/personnels", key), (200, []))
+
+            si_rh.write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n"
+                "NID-FICTIF-1,RH-G1,RH-U2,2027-01-01,2027-01-14\n"
+                "NID-FICTIF-1,RH-G1,RH-U1,2027-01-15,2027-01-15\n"
+                "NID-FICTIF-1,RH-G1,RH-U2,2027-01-16,2027-01-16\n"
+                "NID-FICTIF-2,RH-G1,RH-U2,2027-01-01,\n",
+                encoding="utf-8",
+            )
+            (sources / "ldap.csv").write_text(
+                "nid,uid\nNID-FICTIF-1,f.demo\nNID-FICTIF-3,h.demo\n,contact.demo\n",
+                encoding="utf-8",
+            )
+            self.run_pull(sources, PULL_DATE)
+
+            self.assertEqual(self.query(
+                "SELECT json_agg(json_build_array(nid, uid, code_grade) ORDER BY nid) "
+                "FROM silver.personnels"
+            ), [["NID-FICTIF-1", "f.demo", "G1"], ["NID-FICTIF-2", None, "G1"]])
+            self.assertEqual(self.query(
+                "SELECT json_agg(json_build_array(code_unite, date_debut, date_fin) ORDER BY date_debut) "
+                "FROM silver.affectations WHERE nid = 'NID-FICTIF-1'"
+            ), [
+                ["U2", "2027-01-01", "2027-01-14"],
+                ["U1", "2027-01-15", "2027-01-15"],
+                ["U2", "2027-01-16", "2027-01-16"],
+            ])
+            expected = [{"uid": "f.demo", "code_grade": "G1", "code_unite": "U1"}]
+            self.assertEqual(self.query("SELECT json_agg(p) FROM gold.personnels AS p"), expected)
+            # L'affectation reste courante le jour de sa date de fin.
+            self.assertEqual(self.request_snapshot("/personnels", key), (200, expected))
+            self.assertEqual(
+                self.request_snapshot("/personnels", "cle-factice-uid"),
+                (200, [{"uid": "f.demo"}]),
+            )
+            for denied_key in ("cle-factice-grades", "cle-factice-hors-projection"):
+                self.assertEqual(
+                    self.request_snapshot("/personnels", denied_key),
+                    (403, {"detail": "Accès aux personnels interdit"}),
+                )
+            for name, referentiel in (("grades", EXPECTED_GRADES), ("unites", EXPECTED_UNITES)):
+                self.assertEqual(self.request_snapshot(f"/{name}", f"cle-factice-{name}"), (200, referentiel))
+            self.assertEqual(self.query(
+                "SELECT json_build_array(g.stage, s.status, s.error_count, g.pull_date, "
+                "g.run_id = (SELECT max(run_id) FROM transform_runs WHERE stage = 'gold')) "
+                "FROM exploit AS e JOIN transform_runs AS g ON g.run_id = e.run_id "
+                "JOIN transform_runs AS s ON s.run_id = g.parent_run_id "
+                "WHERE e.table_name = 'personnels'"
+            ), ["gold", "success", 0, PULL_DATE, True])
+
+            si_rh.write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n"
+                "NID-FICTIF-1,RH-G1,RH-U1,2027-01-01,2027-01-16\n"
+                "NID-FICTIF-1,RH-G1,RH-U2,2027-01-16,2027-01-16\n",
+                encoding="utf-8",
+            )
+            # Les deux affectations sont en cours le 16. Celle débutée le 16 prime.
+            self.run_pull(sources, "2027-01-16")
+            self.assertEqual(self.request_snapshot("/personnels", key), (
+                200, [{"uid": "f.demo", "code_grade": "G1", "code_unite": "U2"}],
+            ))
+
+            self.run_pull(sources, "2027-01-17")
+            self.assertEqual(self.request_snapshot("/personnels", key), (
+                200, [{"uid": "f.demo", "code_grade": "G1", "code_unite": None}],
+            ))
 
 
 class SameDayGradesEndToEnd(GradesComposeCase):

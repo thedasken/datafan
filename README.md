@@ -10,7 +10,7 @@ DATA FAN est une plateforme souveraine qui centralise et harmonise les référen
 
 ## Développement local
 
-L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. Le pipeline publie les référentiels des grades et des unités à partir de trois extraits simulés.
+L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. Le pipeline publie les référentiels des grades et des unités ainsi que les personnels rapprochés à partir de trois extraits simulés.
 
 1. Installer Docker avec Compose, `just` et OpenSSL. Python 3.14 permet de lancer les tests d’intégration depuis l’hôte.
 2. Lancer `just generate-secrets`. Reporter les trois valeurs affichées dans un fichier local `.env` à la racine.
@@ -27,22 +27,41 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
    Garder le fichier `.env` en local, hors du suivi Git. Pour la démonstration locale, ajouter les rôles fictifs suivants dans le même fichier.
 
    ```dotenv
-   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"unites":{"key":"cle-factice-unites","endpoints":["/unites"]}}'
+   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"unites":{"key":"cle-factice-unites","endpoints":["/unites"]},"Annuaire Démo":{"key":"cle-factice-annuaire","endpoints":["/personnels"],"projection":["uid","code_grade","code_unite"]}}'
    ```
 
 3. Lancer `docker compose config -q` pour valider la configuration, puis `docker compose up -d --build --wait` pour démarrer les services. Vérifier leur état avec `just ps`.
-4. Lancer le pull et consulter les référentiels publiés.
+4. Lancer le pull et consulter les données publiées.
 
    ```sh
    docker compose run --rm --no-deps -T -v "$PWD/examples/extraits:/sources:ro" api \
      python -m datafan.pipeline --date 2027-01-15 --sources /sources
    curl -fsS -H 'X-API-Key: cle-factice-grades' http://127.0.0.1:8000/grades
    curl -fsS -H 'X-API-Key: cle-factice-unites' http://127.0.0.1:8000/unites
+   curl -fsS -H 'X-API-Key: cle-factice-annuaire' http://127.0.0.1:8000/personnels
    ```
 
-   Les réponses contiennent les grades fictifs `G1` et `G2` et les unités fictives `U1` et `U2`. Les [exemples CSV](examples/extraits) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. Le pipeline charge les lignes de type `grade` et `unite` dans le silver, puis publie les deux référentiels dans le même run gold. Les trois extraits complets sont conservés dans le bronze.
+   Les réponses contiennent les grades fictifs `G1` et `G2`, les unités fictives `U1` et `U2` et le personnel `d.demo` de grade `G1`, affecté à `U1`. Le même run gold publie les trois tables. Le bronze conserve les trois extraits complets.
+
+### Contrat des extraits de démonstration
+
+Les [exemples CSV](examples/extraits) utilisent des identifiants fictifs. Chaque extrait commence par l’en-tête du tableau ci-dessous. Un extrait avec son seul en-tête représente une source vide.
+
+| Source | En-tête | Contenu |
+| --- | --- | --- |
+| Gouv | `type,code,abreviation,libelle` | Une ligne par code de type `grade` ou `unite`. |
+| SI RH | `nid,code_grade,code_unite,date_debut,date_fin` | Une ligne par affectation. Répéter le NID et le grade à chaque affectation du même personnel. Les dates de début sont distinctes par NID. Pour un personnel sans affectation, laisser vides le code d’unité et les deux dates. |
+| LDAP | `nid,uid` | Une ligne par compte. Une ligne sans NID représente une adresse fonctionnelle et est ignorée. |
+
+Le silver applique le [mapping versionné](datafan/mappings.json) aux codes SI RH et rapproche SI RH et LDAP par NID. Par exemple, `RH-G1` devient `G1` et `RH-U1` devient `U1`. Il conserve les personnels SI RH sans correspondance LDAP et les dates métier de leurs affectations.
+
+Les dates utilisent le format `AAAA-MM-JJ`. Une affectation est courante de sa date de début à sa date de fin, toutes deux incluses. Une fin vide indique une affectation sans fin connue. Si plusieurs affectations s’appliquent à la date du pull, celle qui a commencé le plus récemment est retenue.
+
+`GET /personnels` renvoie un tableau trié par `uid` pour les personnels SI RH ayant une correspondance LDAP. Annuaire Démo reçoit les trois colonnes `uid`, `code_grade` et `code_unite`, où `code_unite` vaut `null` en l’absence d’affectation courante. Chaque rôle autorisé sur cet endpoint configure une projection non vide parmi ces colonnes, par exemple `["uid"]`. L’endpoint renvoie `503` jusqu’à sa première publication réussie. Une publication vide renvoie `200` et `[]`.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
+
+### Tests de bout en bout
 
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
 

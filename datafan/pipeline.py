@@ -13,12 +13,12 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from psycopg import sql
 
-from datafan.db import SELECT_GOLD_REFERENTIEL, connect
+from datafan.db import SELECT_GOLD_PERSONNELS, SELECT_GOLD_REFERENTIEL, connect
+from datafan.personnels import read_ldap, read_si_rh
 
 
 SOURCES = ("gouv", "si_rh", "ldap")
 GOUV_REFERENTIELS = {"grade": "grades", "unite": "unites"}
-GOUV_IDENTITY_VERSION = "gouv-identity-v2"
 # Serialize publication across the separate silver and gold transactions.
 PIPELINE_LOCK = 0x4441544146414E
 
@@ -91,11 +91,18 @@ def read_referentiels(contents: bytes) -> dict[str, dict[str, tuple[str, str, st
 
 
 def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput]):
-    gouv_key = inputs["gouv"].s3_path
-    with s3.get_object(Bucket=bucket, Key=gouv_key)["Body"] as contents:
-        referentiels = read_referentiels(contents.read())
+    def read_source(source):
+        with s3.get_object(Bucket=bucket, Key=inputs[source].s3_path)["Body"] as contents:
+            return contents.read()
+
+    mappings = json.loads(Path(__file__).with_name("mappings.json").read_text(encoding="utf-8"))
+    referentiels = read_referentiels(read_source("gouv"))
+    comptes = read_ldap(read_source("ldap"))
+    personnels, affectations = read_si_rh(read_source("si_rh"), comptes, mappings, referentiels)
 
     with conn.transaction(), conn.cursor() as cursor:
+        cursor.execute("DELETE FROM silver.affectations")
+        cursor.execute("DELETE FROM silver.personnels")
         for table_name, rows in referentiels.items():
             table = sql.Identifier("silver", table_name)
             cursor.execute(sql.SQL("DELETE FROM {}").format(table))
@@ -103,10 +110,19 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
                 sql.SQL("INSERT INTO {} (code, abreviation, libelle) VALUES (%s, %s, %s)").format(table),
                 rows.values(),
             )
+        cursor.executemany(
+            "INSERT INTO silver.personnels (nid, uid, code_grade) VALUES (%s, %s, %s)",
+            personnels,
+        )
+        cursor.executemany(
+            """INSERT INTO silver.affectations (nid, code_unite, date_debut, date_fin)
+               VALUES (%s, %s, %s, %s)""",
+            affectations,
+        )
         cursor.execute(
             """INSERT INTO transform_runs (stage, pull_date, mapping_version, status)
                VALUES ('silver', %s, %s, 'success') RETURNING run_id""",
-            (pull_date, GOUV_IDENTITY_VERSION),
+            (pull_date, mappings["version"]),
         )
         run_id = cursor.fetchone()[0]
         cursor.executemany(
@@ -123,6 +139,7 @@ def rebuild_gold(conn, pull_date, silver_run_id):
                VALUES ('gold', %s, %s, 'success') RETURNING run_id""",
             (pull_date, silver_run_id),
         ).fetchone()[0]
+        snapshot_queries = {}
         for table_name in GOUV_REFERENTIELS.values():
             gold = sql.Identifier("gold", table_name)
             silver = sql.Identifier("silver", table_name)
@@ -133,7 +150,26 @@ def rebuild_gold(conn, pull_date, silver_run_id):
                        SELECT code, abreviation, libelle FROM {}"""
                 ).format(gold, silver)
             )
-            rows = conn.execute(SELECT_GOLD_REFERENTIEL.format(gold)).fetchall()
+            snapshot_queries[table_name] = SELECT_GOLD_REFERENTIEL.format(gold)
+
+        conn.execute("DELETE FROM gold.personnels")
+        conn.execute(
+            """INSERT INTO gold.personnels (uid, code_grade, code_unite)
+               SELECT p.uid, p.code_grade, a.code_unite
+               FROM silver.personnels AS p
+               LEFT JOIN LATERAL (
+                   SELECT code_unite FROM silver.affectations
+                   WHERE nid = p.nid AND date_debut <= %s
+                     AND (date_fin IS NULL OR date_fin >= %s)
+                   ORDER BY date_debut DESC
+                   LIMIT 1
+               ) AS a ON TRUE
+               WHERE p.uid IS NOT NULL""",
+            (pull_date, pull_date),
+        )
+        snapshot_queries["personnels"] = SELECT_GOLD_PERSONNELS
+        for table_name, select_rows in snapshot_queries.items():
+            rows = conn.execute(select_rows).fetchall()
             content_hash = hashlib.sha256(
                 json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             ).hexdigest()
@@ -164,7 +200,7 @@ def run_pull(pull_date, sources_dir):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Exécuter le pull et publier les grades et les unités.")
+    parser = argparse.ArgumentParser(description="Exécuter le pull et publier les référentiels et personnels.")
     parser.add_argument("--date", type=date.fromisoformat, required=True, help="Date du pull (AAAA-MM-JJ)")
     parser.add_argument("--sources", type=Path, required=True, help="Répertoire des trois extraits CSV")
     args = parser.parse_args()
