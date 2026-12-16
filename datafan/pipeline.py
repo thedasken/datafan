@@ -13,7 +13,7 @@ from psycopg import sql
 
 from datafan.db import SELECT_GOLD_PERSONNELS, SELECT_GOLD_REFERENTIEL, connect
 from datafan.personnels import read_ldap, read_si_rh
-from datafan.validation import Reject, SOURCE_LABELS, read_rows
+from datafan.validation import CsvRow, Reject, SOURCE_LABELS, read_rows
 
 
 SOURCES = ("gouv", "si_rh", "ldap")
@@ -78,7 +78,9 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
 
 def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
-    for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects):
+    codes_gouv: dict[str, set[str]] = {table: set() for table in referentiels}
+    malformed_rows: list[CsvRow] = []
+    for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects, malformed_rows=malformed_rows):
         row_type, code, abreviation, libelle = row.values
         table = GOUV_REFERENTIELS.get(row_type)
         if table is None:
@@ -94,14 +96,23 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
             ))
         if table is None or not code:
             continue
-        if code in referentiels[table]:
+        if code in codes_gouv[table]:
             rejects.append(row.reject(
                 "duplicate_code", f"Code de {row_type} Gouv en double à la ligne {row.line_number}",
             ))
             continue
-        # Un code présent reste vérifiable même si sa ligne bloque la publication.
-        referentiels[table][code] = (code, abreviation, libelle)
-    return referentiels
+        codes_gouv[table].add(code)
+        if not missing:
+            referentiels[table][code] = (code, abreviation, libelle)
+
+    # Une ligne rejetée peut tout de même contenir un type et un code lisibles.
+    for row in malformed_rows:
+        if len(row.values) >= 2:
+            row_type, code = row.values[:2]
+            table = GOUV_REFERENTIELS.get(row_type)
+            if table is not None and code:
+                codes_gouv[table].add(code)
+    return referentiels, codes_gouv
 
 
 def record_silver_run(
@@ -141,14 +152,16 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
         Reject(source, "missing_source", f"Extrait {SOURCE_LABELS[source]} manquant", "missing_source")
         for source in SOURCES if source not in inputs
     ]
-    referentiels = read_referentiels(read_source("gouv"), rejects) if "gouv" in inputs else None
-    if any(reject.source == "gouv" and reject.rule == "invalid_header" for reject in rejects):
-        referentiels = None
+    referentiels, codes_gouv = None, None
+    if "gouv" in inputs:
+        referentiels, codes_gouv = read_referentiels(read_source("gouv"), rejects)
+        if any(reject.source == "gouv" and reject.rule == "invalid_header" for reject in rejects):
+            codes_gouv = None
     comptes = read_ldap(read_source("ldap"), rejects) if "ldap" in inputs else {}
     personnels, affectations = (), ()
     if "si_rh" in inputs:
         personnels, affectations = read_si_rh(
-            read_source("si_rh"), comptes, mappings, referentiels, rejects,
+            read_source("si_rh"), comptes, mappings, codes_gouv, rejects,
         )
     if rejects:
         with conn.transaction(), conn.cursor() as cursor:

@@ -30,11 +30,11 @@ def read_ldap(contents: bytes, rejects: list[Reject]) -> dict[str, str]:
     return comptes
 
 
-def harmonize(code, table, mappings, referentiels, row: CsvRow, rejects: list[Reject]) -> str | None:
+def harmonize(code, table, mappings, codes_gouv, row: CsvRow, rejects: list[Reject]) -> str | None:
     harmonized = mappings[table].get(code)
     if harmonized is None:
         detail = f"Code SI RH {code!r} sans correspondance Gouv dans {table}"
-    elif referentiels is not None and harmonized not in referentiels[table]:
+    elif codes_gouv is not None and harmonized not in codes_gouv[table]:
         detail = f"Code SI RH {code!r} harmonisé en {harmonized!r}, absent de Gouv dans {table}"
     else:
         return harmonized
@@ -55,7 +55,7 @@ def parse_affectation_date(value: str, field: str, row: CsvRow, rejects: list[Re
     return None
 
 
-def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[Reject]):
+def read_si_rh(contents: bytes, comptes, mappings, codes_gouv, rejects: list[Reject]):
     personnels = {}
     affectations = []
     debuts_affectations = set()
@@ -64,7 +64,7 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[R
         line = row.line_number
         if not nid or not grade:
             rejects.append(row.reject("required_personnel_fields", f"NID ou grade SI RH manquant à la ligne {line}"))
-        code_grade = harmonize(grade, "grades", mappings, referentiels, row, rejects) if grade else None
+        code_grade = harmonize(grade, "grades", mappings, codes_gouv, row, rejects) if grade else None
         if nid and code_grade is not None:
             personnel = (nid, comptes.get(nid), code_grade)
             if personnels.setdefault(nid, personnel) != personnel:
@@ -73,7 +73,7 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[R
         if not (unite or debut or fin):
             continue
         if unite:
-            code_unite = harmonize(unite, "unites", mappings, referentiels, row, rejects)
+            code_unite = harmonize(unite, "unites", mappings, codes_gouv, row, rejects)
         else:
             rejects.append(row.reject("required_unite", f"Code unité SI RH manquant à la ligne {line}"))
             code_unite = None

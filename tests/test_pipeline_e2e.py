@@ -595,16 +595,16 @@ class DuplicateLdapUidEndToEnd(LdapIdentityRejectCase):
 
 
 class MissingMappedUnitRejectCase(RejectedPullCase):
-    def assert_missing_mapped_unit(self, *, invalid_grade=False):
+    def assert_missing_mapped_unit(self, *, invalid_grade: tuple[bytes, str] | None = None):
         self.run_pull(SOURCES, PULL_DATE)
         before = self.published_state()
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
             gouv = sources / "gouv.csv"
             rows = [row for row in gouv.read_bytes().splitlines(keepends=True) if not row.startswith(b"unite,U2,")]
-            if invalid_grade:
+            if invalid_grade is not None:
                 rows = [row for row in rows if not row.startswith(b"grade,G1,")]
-                rows.append(b"grade,G1,A1,\n")
+                rows.append(invalid_grade[0] + b"\n")
             gouv.write_bytes(b"".join(rows))
             si_rh = sources / "si_rh.csv"
             affectation = b"NID-DEMO-001,RH-G1,RH-U2,2027-01-01,"
@@ -613,7 +613,8 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
             with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
                 self.run_pull(sources, self.next_date)
 
-        inputs, rejects = self.assert_rejection(before, extracts, error_count=2 if invalid_grade else 1)
+        expected_count = 1 if invalid_grade is None else 2
+        inputs, rejects = self.assert_rejection(before, extracts, error_count=expected_count)
         cross_source = [reject for reject in rejects if reject["scope"] == "cross_source"]
         self.assertEqual(len(cross_source), 1)
         reject = cross_source[0]
@@ -622,12 +623,13 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
             ("si_rh", inputs["si_rh"]["run_id"], 2, affectation.decode()),
         )
         self.assertIn("'U2'", reject["detail"])
-        if invalid_grade:
+        if invalid_grade is not None:
+            raw, rule = invalid_grade
             (reject,) = [reject for reject in rejects if reject["scope"] == "file"]
             self.assertEqual(
                 (reject["source"], reject["ingestion_run_id"], reject["line_number"],
                  reject["raw_line"], reject["rule"]),
-                ("gouv", inputs["gouv"]["run_id"], 4, "grade,G1,A1,", "required_value"),
+                ("gouv", inputs["gouv"]["run_id"], 4, raw.decode(), rule),
             )
 
 
@@ -638,7 +640,11 @@ class MissingMappedUnitEndToEnd(MissingMappedUnitRejectCase):
 
 class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
     def test_signale_aussi_l_unite_absente_si_un_grade_gouv_est_invalide(self):
-        self.assert_missing_mapped_unit(invalid_grade=True)
+        self.assert_missing_mapped_unit(invalid_grade=(b"grade,G1,A1,", "required_value"))
+
+    def test_signale_aussi_l_unite_absente_si_la_ligne_du_grade_est_tronquee(self):
+        self.next_date = "2027-01-17"
+        self.assert_missing_mapped_unit(invalid_grade=(b"grade,G1,A1", "invalid_column_count"))
 
 
 class IndependentRejectsEndToEnd(RejectedPullCase):
