@@ -18,7 +18,7 @@ from datafan.db import SELECT_GOLD_REFERENTIEL, connect
 
 SOURCES = ("gouv", "si_rh", "ldap")
 GOUV_REFERENTIELS = {"grade": "grades", "unite": "unites"}
-GOUV_IDENTITY_VERSION = "gouv-identity-v1"
+GOUV_IDENTITY_VERSION = "gouv-identity-v2"
 # Serialize publication across the separate silver and gold transactions.
 PIPELINE_LOCK = 0x4441544146414E
 

@@ -14,12 +14,12 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "examples" / "grades"
 PULL_DATE = "2027-01-15"
-EXPECTED = [
+EXPECTED_GRADES = [
     {"code": "G1", "abreviation": "A1", "libelle": "Grade un"},
     {"code": "G2", "abreviation": "A2", "libelle": "Grade deux"},
 ]
 
-EXPECTED_UNITS = [
+EXPECTED_UNITES = [
     {"code": "U1", "abreviation": "A1", "libelle": "Unité un"},
     {"code": "U2", "abreviation": "A2", "libelle": "Unité deux"},
 ]
@@ -116,34 +116,27 @@ class GradesEndToEnd(GradesComposeCase):
                 self.assertEqual(row["content_hash"], hashlib.sha256(expected_bytes).hexdigest())
                 self.assertEqual(bytes.fromhex(objects[row["s3_path"]]), expected_bytes)
 
-    def test_grades_identiques_du_silver_jusqua_http(self):
-        for table in ("silver.grades", "gold.grades"):
-            with self.subTest(table=table):
+    def test_referentiels_identiques_du_silver_jusqua_http(self):
+        for name, expected in (("grades", EXPECTED_GRADES), ("unites", EXPECTED_UNITES)):
+            for schema in ("silver", "gold"):
+                with self.subTest(referentiel=name, schema=schema):
+                    self.assertEqual(
+                        self.query(f"SELECT json_agg(r ORDER BY code) FROM {schema}.{name} AS r"),
+                        expected,
+                    )
+            with self.subTest(endpoint=f"/{name}"):
                 self.assertEqual(
-                    self.query(f"SELECT json_agg(g ORDER BY code) FROM {table} AS g"),
-                    EXPECTED,
+                    self.request_referentiel(f"/{name}", f"cle-factice-{name}"),
+                    (200, expected),
                 )
-        self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED))
-
-    def test_unites_identiques_du_silver_jusqua_http(self):
-        for table in ("silver.unites", "gold.unites"):
-            with self.subTest(table=table):
-                self.assertEqual(
-                    self.query(f"SELECT json_agg(u ORDER BY code) FROM {table} AS u"),
-                    EXPECTED_UNITS,
-                )
-        self.assertEqual(
-            self.request_referentiel("/unites", "cle-factice-unites"),
-            (200, EXPECTED_UNITS),
-        )
 
     def test_acces_aux_unites_refuse_au_role_grades(self):
         key = "cle-factice-grades"
-        self.assertEqual(self.request_grades(key), (200, EXPECTED))
+        self.assertEqual(self.request_grades(key), (200, EXPECTED_GRADES))
         status, body = self.request_referentiel("/unites", key)
         self.assertEqual(status, 403)
         self.assertEqual(set(body), {"detail"})
-        for unite in EXPECTED_UNITS:
+        for unite in EXPECTED_UNITES:
             for value in unite.values():
                 self.assertNotIn(value, body["detail"])
 
@@ -166,13 +159,14 @@ class GradesEndToEnd(GradesComposeCase):
     def test_fraicheur_et_lineage_du_gold(self):
         runs = self.query(
             "SELECT json_agg(r ORDER BY run_id) FROM "
-            "(SELECT run_id, stage, status, parent_run_id FROM transform_runs) AS r"
+            "(SELECT run_id, stage, status, parent_run_id, mapping_version FROM transform_runs) AS r"
         )
         self.assertEqual([(run["stage"], run["status"]) for run in runs], [
             ("silver", "success"), ("gold", "success"),
         ])
         silver, gold = runs
         self.assertIsNone(silver["parent_run_id"])
+        self.assertEqual(silver["mapping_version"], "gouv-identity-v2")
         self.assertEqual(gold["parent_run_id"], silver["run_id"])
         freshness = self.query("SELECT json_agg(e ORDER BY table_name) FROM exploit AS e")
         self.assertEqual([entry["table_name"] for entry in freshness], ["grades", "unites"])
@@ -193,7 +187,7 @@ class SameDayGradesEndToEnd(GradesComposeCase):
     def assert_grade_label(self, label):
         status, grades = self.request_grades("cle-factice-grades")
         self.assertEqual(status, 200)
-        self.assertEqual(grades, [{**EXPECTED[0], "libelle": label}, EXPECTED[1]])
+        self.assertEqual(grades, [{**EXPECTED_GRADES[0], "libelle": label}, EXPECTED_GRADES[1]])
 
     def ingestion_entries(self, pull_date):
         return self.query(
