@@ -108,6 +108,16 @@ class GradesComposeCase(unittest.TestCase):
             "-U", "datafan", "-d", "datafan", "-c", sql,
         ))
 
+    def assert_run_inputs(self, run_id, expected_sources):
+        entries = self.query(
+            "SELECT coalesce(json_agg(i), '[]'::json) "
+            "FROM transform_run_inputs AS t JOIN ingestion_runs AS i "
+            "ON i.run_id = t.ingestion_run_id "
+            f"WHERE t.transform_run_id = {run_id}"
+        )
+        self.assertCountEqual([entry["source"] for entry in entries], expected_sources)
+        return {entry["source"]: entry for entry in entries}
+
     def bronze_objects(self):
         return json.loads(self.compose(
             "exec", "-T", "api", "python", "-c",
@@ -451,16 +461,6 @@ class RejectedPullCase(GradesComposeCase):
         self.assertEqual(len(runs), 1)
         return runs[0]
 
-    def run_inputs(self, run_id, expected_count):
-        entries = self.query(
-            "SELECT coalesce(json_agg(i), '[]'::json) "
-            "FROM transform_run_inputs AS t JOIN ingestion_runs AS i "
-            "ON i.run_id = t.ingestion_run_id "
-            f"WHERE t.transform_run_id = {run_id}"
-        )
-        self.assertEqual(len(entries), expected_count)
-        return {entry["source"]: entry for entry in entries}
-
     def assert_rejection(self, before, sources, error_count):
         run = self.silver_run("rejected")
         self.assertEqual(run["error_count"], error_count)
@@ -469,8 +469,7 @@ class RejectedPullCase(GradesComposeCase):
             "SELECT count(*) FROM transform_runs WHERE stage = 'gold' "
             f"AND (parent_run_id = {run['run_id']} OR pull_date = DATE '{self.next_date}')"
         ), 0)
-        inputs = self.run_inputs(run["run_id"], expected_count=len(sources))
-        self.assertEqual(set(inputs), set(sources))
+        inputs = self.assert_run_inputs(run["run_id"], sources.keys())
         bronze = self.bronze_objects()
         for source, contents in sources.items():
             entry = inputs[source]
@@ -517,8 +516,7 @@ class InvalidExtractEndToEnd(RejectedPullCase):
             corrected = original.replace(b"Grade un", b"Grade corrige")
             gouv.write_bytes(corrected)
             self.run_pull(sources, self.next_date)
-            selected = self.run_inputs(self.silver_run("success")["run_id"], expected_count=len(inputs))
-            self.assertEqual(set(selected), set(inputs))
+            selected = self.assert_run_inputs(self.silver_run("success")["run_id"], inputs.keys())
             self.assertEqual(selected["si_rh"], inputs["si_rh"])
             self.assertEqual(selected["ldap"], inputs["ldap"])
             self.assertEqual(selected["gouv"]["pull_date"], self.next_date)
