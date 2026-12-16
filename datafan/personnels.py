@@ -9,21 +9,24 @@ LDAP_COLUMNS = ("nid", "uid")
 
 def read_ldap(contents: bytes, rejects: list[Reject]) -> dict[str, str]:
     comptes = {}
+    nids = set()
     uids = set()
     for row in read_rows(contents, "ldap", LDAP_COLUMNS, rejects):
         nid, uid = row.values
         if not nid:
             continue
-        if not uid:
+        duplicate = nid in nids or uid in uids
+        nids.add(nid)
+        if uid:
+            uids.add(uid)
+        else:
             rejects.append(row.reject("required_uid", f"uid LDAP manquant à la ligne {row.line_number}"))
-            continue
-        if nid in comptes or uid in uids:
+        if duplicate:
             rejects.append(row.reject(
                 "duplicate_ldap_identity", f"Relation NID–uid LDAP non unique à la ligne {row.line_number}",
             ))
-            continue
-        comptes[nid] = uid
-        uids.add(uid)
+        elif uid:
+            comptes[nid] = uid
     return comptes
 
 
@@ -48,19 +51,19 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[R
         line = row.line_number
         if not nid or not grade:
             rejects.append(row.reject("required_personnel_fields", f"NID ou grade SI RH manquant à la ligne {line}"))
-            continue
-        code_grade = harmonize(grade, "grades", mappings, referentiels, row, rejects)
-        if code_grade is not None:
+        code_grade = harmonize(grade, "grades", mappings, referentiels, row, rejects) if grade else None
+        if nid and code_grade is not None:
             personnel = (nid, comptes.get(nid), code_grade)
             if personnels.setdefault(nid, personnel) != personnel:
                 rejects.append(row.reject("conflicting_grades", f"Grades SI RH incompatibles à la ligne {line}"))
 
         if not (unite or debut or fin):
             continue
-        if not unite:
+        if unite:
+            code_unite = harmonize(unite, "unites", mappings, referentiels, row, rejects)
+        else:
             rejects.append(row.reject("required_unite", f"Code unité SI RH manquant à la ligne {line}"))
-            continue
-        code_unite = harmonize(unite, "unites", mappings, referentiels, row, rejects)
+            code_unite = None
         try:
             date_debut = date.fromisoformat(debut)
             date_fin = date.fromisoformat(fin) if fin else None
@@ -76,6 +79,8 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[R
             rejects.append(row.reject(
                 "invalid_date_range", f"Fin d’affectation SI RH antérieure au début à la ligne {line}",
             ))
+            continue
+        if not nid:
             continue
         debut_affectation = (nid, date_debut)
         if debut_affectation in debuts_affectations:

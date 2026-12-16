@@ -563,6 +563,37 @@ class MissingExtractEndToEnd(RejectedPullCase):
         )
 
 
+class IndependentRejectsEndToEnd(RejectedPullCase):
+    def test_signale_les_erreurs_independantes_sur_les_extraits_disponibles(self):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            ldap = sources / "ldap.csv"
+            ldap.write_bytes(ldap.read_bytes() + (
+                b"NID-DEMO-001,d.autre\nNID-DEMO-002,d.autre\nNID-DEMO-003,bad\xff\n"
+            ))
+            si_rh = sources / "si_rh.csv"
+            si_rh.write_bytes(si_rh.read_bytes() + b"NID-DEMO-002,,,invalide,\nNID-DEMO-003,RH-ABSENT,,,\n")
+            extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, r"Relation NID–uid LDAP non unique"):
+                self.run_pull(sources, self.next_date)
+
+        _, rejects = self.assert_rejection(before, extracts, error_count=7)
+        self.assertCountEqual(
+            [(r["source"], r["line_number"], r["scope"], r["rule"]) for r in rejects],
+            [
+                ("ldap", 3, "file", "duplicate_ldap_identity"),
+                ("ldap", 4, "file", "duplicate_ldap_identity"),
+                ("ldap", 5, "file", "invalid_text"),
+                ("si_rh", 3, "file", "required_personnel_fields"),
+                ("si_rh", 3, "file", "required_unite"),
+                ("si_rh", 3, "file", "invalid_date"),
+                ("si_rh", 4, "cross_source", "unmapped_reference"),
+            ],
+        )
+
+
 class BronzeIngestionCase(GradesComposeCase):
     @contextmanager
     def pause_pull_before_ldap(self, executor, pull_date):

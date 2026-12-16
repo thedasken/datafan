@@ -80,18 +80,21 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
     for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects):
         row_type, code, abreviation, libelle = row.values
-        if row_type not in GOUV_REFERENTIELS:
+        table = GOUV_REFERENTIELS.get(row_type)
+        if table is None:
             rejects.append(row.reject(
-                "unknown_type", f"Ligne Gouv invalide à la ligne {row.line_number} : type attendu grade ou unite",
+                "unknown_type",
+                f"Ligne Gouv invalide à la ligne {row.line_number} : type attendu grade ou unite",
             ))
-            continue
         missing = [field for field, value in zip(GOUV_COLUMNS[1:], row.values[1:]) if not value]
         if missing:
             rejects.append(row.reject(
-                "required_value", f"Ligne Gouv invalide à la ligne {row.line_number} : champs manquants {', '.join(missing)}",
+                "required_value",
+                f"Ligne Gouv invalide à la ligne {row.line_number} : champs manquants {', '.join(missing)}",
             ))
+        if table is None or missing:
             continue
-        referentiel = referentiels[GOUV_REFERENTIELS[row_type]]
+        referentiel = referentiels[table]
         if code in referentiel:
             rejects.append(row.reject(
                 "duplicate_code", f"Code de {row_type} Gouv en double à la ligne {row.line_number}",
@@ -101,7 +104,9 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
     return referentiels
 
 
-def record_silver_run(cursor, pull_date, mapping_version, inputs, rejects: list[Reject]):
+def record_silver_run(
+    cursor, pull_date, mapping_version, inputs: dict[str, IngestionInput], rejects: list[Reject],
+):
     cursor.execute(
         """INSERT INTO transform_runs (stage, pull_date, mapping_version, status, error_count)
            VALUES ('silver', %s, %s, %s, %s) RETURNING run_id""",
@@ -112,6 +117,17 @@ def record_silver_run(cursor, pull_date, mapping_version, inputs, rejects: list[
         "INSERT INTO transform_run_inputs (transform_run_id, ingestion_run_id) VALUES (%s, %s)",
         [(run_id, entry.run_id) for entry in inputs.values()],
     )
+    if rejects:
+        cursor.executemany(
+            """INSERT INTO rejects
+               (transform_run_id, ingestion_run_id, scope, source, line_number, raw_line, rule, detail)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            [
+                (run_id, None if r.scope == "missing_source" else inputs[r.source].run_id,
+                 r.scope, r.source, r.line_number, r.raw_line, r.rule, r.detail)
+                for r in rejects
+            ],
+        )
     return run_id
 
 
@@ -137,16 +153,6 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
     if rejects:
         with conn.transaction(), conn.cursor() as cursor:
             run_id = record_silver_run(cursor, pull_date, mappings["version"], inputs, rejects)
-            cursor.executemany(
-                """INSERT INTO rejects
-                   (transform_run_id, ingestion_run_id, scope, source, line_number, raw_line, rule, detail)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                [
-                    (run_id, None if r.scope == "missing_source" else inputs[r.source].run_id, r.scope, r.source,
-                     r.line_number, r.raw_line, r.rule, r.detail)
-                    for r in rejects
-                ],
-            )
         raise PullRejected(f"Run silver {run_id} rejeté ({len(rejects)} rejet(s)) — {rejects[0].detail}")
 
     assert referentiels is not None
