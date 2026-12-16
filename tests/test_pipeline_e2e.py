@@ -596,7 +596,7 @@ class DuplicateLdapUidEndToEnd(LdapIdentityRejectCase):
 
 class MissingMappedUnitRejectCase(RejectedPullCase):
     def assert_missing_mapped_unit(
-        self, *, invalid_row: tuple[bytes, str] | None = None, replaces_grade=True,
+        self, *, invalid_row: tuple[bytes, str] | None = None, replaces_grade=True, swallowed_unit=False,
     ):
         self.run_pull(SOURCES, PULL_DATE)
         before = self.published_state()
@@ -604,6 +604,8 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
             gouv = sources / "gouv.csv"
             rows = [row for row in gouv.read_bytes().splitlines(keepends=True) if not row.startswith(b"unite,U2,")]
+            if swallowed_unit:
+                rows = [row for row in rows if not row.startswith(b"unite,U1,")]
             if invalid_row is not None:
                 if replaces_grade:
                     rows = [row for row in rows if not row.startswith(b"grade,G1,")]
@@ -611,7 +613,10 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
             gouv.write_bytes(b"".join(rows))
             si_rh = sources / "si_rh.csv"
             affectation = b"NID-DEMO-001,RH-G1,RH-U2,2027-01-01,"
-            si_rh.write_bytes(si_rh.read_bytes().splitlines(keepends=True)[0] + affectation + b"\n")
+            si_rh_rows = [si_rh.read_bytes().splitlines()[0], affectation]
+            if swallowed_unit:
+                si_rh_rows.append(b"NID-DEMO-001,RH-G1,RH-U1,2027-01-02,")
+            si_rh.write_bytes(b"\n".join(si_rh_rows) + b"\n")
             extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
             with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
                 self.run_pull(sources, self.next_date)
@@ -632,7 +637,7 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
             self.assertEqual(
                 (reject["source"], reject["ingestion_run_id"], reject["line_number"],
                  reject["raw_line"], reject["rule"]),
-                ("gouv", inputs["gouv"]["run_id"], 4 if replaces_grade else 5, raw.decode(), rule),
+                ("gouv", inputs["gouv"]["run_id"], len(rows), raw.decode(), rule),
             )
 
 
@@ -663,11 +668,14 @@ class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
             invalid_row=(b"grdae,U2,A2,Grade U2", "unknown_type"), replaces_grade=False,
         )
 
-    def test_signale_l_unite_absente_si_son_code_figure_dans_un_libelle_multiligne(self):
-        self.next_date = "2027-01-20"
-        self.assert_missing_mapped_unit(
-            invalid_row=(b'grade,G1,A1,"Grade\nunite,U2,A2,Unite deux', "invalid_csv"),
-        )
+    def test_signale_l_unite_absente_sans_conclure_a_l_absence_de_l_unite_absorbee(self):
+        for date, label in ((20, b"Unite un"), (23, b'"Unite un, section A"')):
+            with self.subTest(libelle=label):
+                self.next_date = f"2027-01-{date}"
+                self.assert_missing_mapped_unit(
+                    invalid_row=(b'grade,G1,A1,"Grade\nunite,U1,A1,' + label, "invalid_csv"),
+                    swallowed_unit=True,
+                )
 
     def test_signale_l_unite_absente_sans_conclure_a_l_absence_du_grade_apres_un_guillemet_ouvert(self):
         self.next_date = "2027-01-22"

@@ -65,7 +65,7 @@ Les services et leurs paramètres sont définis dans [compose.yml](compose.yml).
 
 Si un extrait du pull manque ou contient des erreurs, la commande se termine en échec et affiche le numéro du run silver rejeté. Les extraits disponibles restent dans le bronze et l’API continue de servir la dernière publication réussie. Après correction à la source, relancer le pull avec la même date.
 
-Si un guillemet non fermé dans Gouv absorbe une ligne CSV complète du même type (`grade` ou `unite`), la présence du code de cette ligne est incertaine. Le rapport signale l’erreur CSV et réserve les rejets d’absence aux codes dont l’absence est établie. La vérification se poursuit pour l’autre référentiel.
+Si un guillemet non fermé dans Gouv absorbe une ligne CSV complète de grade (`grade`) ou d’unité (`unite`), la présence du code de cette ligne est incertaine, quel que soit le type de la ligne qui a ouvert le guillemet. La récupération s’applique aussi si un champ entre guillemets sur la ligne absorbée déclenche une erreur CSV avant la fin du fichier. Le rapport signale l’erreur CSV et continue de signaler les codes dont l’absence est établie dans les deux référentiels.
 
 Dans `just psql`, remplacer `42` par le numéro affiché pour consulter le rapport.
 

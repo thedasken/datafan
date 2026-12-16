@@ -99,9 +99,9 @@ def read_gouv_identity(row: CsvRow) -> tuple[str, str] | None:
     return row_type, code
 
 
-def read_uncertain_gouv_codes(row: CsvRow, row_type: str) -> Iterator[str]:
-    # Après un guillemet non fermé, une ligne complète du même type peut être
-    # un enregistrement absorbé. Son code ne suffit pas à établir une présence.
+def read_uncertain_gouv_codes(row: CsvRow) -> Iterator[tuple[str, str]]:
+    # Une ligne complète de grade ou d’unité dans un enregistrement CSV
+    # mal formé sur plusieurs lignes peut être un enregistrement absorbé.
     lines = io.StringIO(row.raw_line, newline="")
     next(lines, None)
     for line in lines:
@@ -109,8 +109,10 @@ def read_uncertain_gouv_codes(row: CsvRow, row_type: str) -> Iterator[str]:
             values = next(csv.reader([line], strict=True), [])
         except csv.Error:
             continue
-        if len(values) == len(GOUV_COLUMNS) and values[0] == row_type and all(values):
-            yield values[1]
+        if len(values) == len(GOUV_COLUMNS) and all(values):
+            table = GOUV_REFERENTIELS.get(values[0])
+            if table is not None:
+                yield table, values[1]
 
 
 def read_referentiels(contents: bytes, rejects: list[Reject]):
@@ -143,6 +145,10 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
             referentiels[table][code] = (code, abreviation, libelle)
 
     for row in malformed_rows:
+        if row.multiline_csv_error:
+            # Ces codes servent seulement à écarter un constat d’absence.
+            for table, code in read_uncertain_gouv_codes(row):
+                codes_gouv[table].add(code)
         identity = read_gouv_identity(row)
         if identity is None:
             continue
@@ -152,9 +158,6 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
             continue
         if code:
             codes_gouv[table].add(code)
-        if row.open_quote_at_eof:
-            # Ces codes servent seulement à écarter un constat d’absence.
-            codes_gouv[table].update(read_uncertain_gouv_codes(row, row_type))
     return referentiels, codes_gouv
 
 
