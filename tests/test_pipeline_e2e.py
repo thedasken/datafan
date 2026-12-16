@@ -14,6 +14,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from tests.gouv_rejection_cases import (
+    G1_AFTER_INVALID_GRADE, INVALID_GOUV_TYPE, MISSING_UNIT_ASSIGNMENT, MISSING_UNIT_DETAIL,
+    U1_QUOTED_AFTER_INVALID_GRADE, U2_AFTER_INVALID_GRADE, U2_AND_U1_AFTER_INVALID_GRADE,
+    gouv_reference_extracts,
+)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "examples" / "extraits"
@@ -561,6 +567,124 @@ class MissingExtractEndToEnd(RejectedPullCase):
             {key: value for key, value in bronze.items() if key.startswith("gouv/")},
             {key: value for key, value in original_bronze.items() if key.startswith("gouv/")},
         )
+
+
+class LdapIdentityRejectCase(RejectedPullCase):
+    def assert_ldap_duplicate(self, duplicate):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            ldap = sources / "ldap.csv"
+            ldap.write_bytes(ldap.read_bytes() + duplicate + b"\n")
+            extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
+                self.run_pull(sources, self.next_date)
+
+        inputs, (reject,) = self.assert_rejection(before, extracts, error_count=1)
+        self.assertEqual(
+            (reject["scope"], reject["source"], reject["ingestion_run_id"],
+             reject["rule"], reject["line_number"], reject["raw_line"]),
+            ("file", "ldap", inputs["ldap"]["run_id"], "duplicate_ldap_identity", 3, duplicate.decode()),
+        )
+        self.assertIn("Relation NID–uid LDAP non unique", reject["detail"])
+
+
+class DuplicateLdapNidEndToEnd(LdapIdentityRejectCase):
+    def test_rejette_un_nid_lie_a_deux_uid(self):
+        self.assert_ldap_duplicate(b"NID-DEMO-001,d.autre")
+
+
+class DuplicateLdapUidEndToEnd(LdapIdentityRejectCase):
+    def test_rejette_un_uid_lie_a_deux_nid(self):
+        self.assert_ldap_duplicate(b"NID-DEMO-002,d.demo")
+
+
+class MissingMappedUnitRejectCase(RejectedPullCase):
+    def assert_gouv_reference_rejection(
+        self, *, gouv_fragment: tuple[bytes, str] | None = None, replaces_grade=True, replaces_unit_u1=False,
+        unit_u2_absent=True,
+    ):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            gouv = sources / "gouv.csv"
+            si_rh = sources / "si_rh.csv"
+            gouv_contents, si_rh_contents, gouv_line = gouv_reference_extracts(
+                gouv.read_bytes(), si_rh.read_bytes(), gouv_fragment=gouv_fragment,
+                replaces_grade=replaces_grade, replaces_unit_u1=replaces_unit_u1,
+            )
+            gouv.write_bytes(gouv_contents)
+            si_rh.write_bytes(si_rh_contents)
+            extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
+                self.run_pull(sources, self.next_date)
+
+        expected_count = int(unit_u2_absent) + int(gouv_fragment is not None)
+        inputs, rejects = self.assert_rejection(before, extracts, error_count=expected_count)
+        cross_source = [reject for reject in rejects if reject["scope"] == "cross_source"]
+        expected_cross_source = [
+            ("si_rh", inputs["si_rh"]["run_id"], 2, MISSING_UNIT_ASSIGNMENT.decode(),
+             "unmapped_reference", MISSING_UNIT_DETAIL),
+        ] if unit_u2_absent else []
+        self.assertEqual(
+            [(reject["source"], reject["ingestion_run_id"], reject["line_number"],
+              reject["raw_line"], reject["rule"], reject["detail"]) for reject in cross_source],
+            expected_cross_source,
+        )
+        if gouv_fragment is not None:
+            raw, rule = gouv_fragment
+            (reject,) = [reject for reject in rejects if reject["scope"] == "file"]
+            self.assertEqual(
+                (reject["source"], reject["ingestion_run_id"], reject["line_number"],
+                 reject["raw_line"], reject["rule"]),
+                ("gouv", inputs["gouv"]["run_id"], gouv_line, raw.split(b"\n", 1)[0].decode(), rule),
+            )
+
+
+class MissingMappedUnitEndToEnd(MissingMappedUnitRejectCase):
+    def test_rejette_une_affectation_vers_une_unite_harmonisee_absente_de_gouv(self):
+        self.assert_gouv_reference_rejection()
+
+
+class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
+    def test_signale_aussi_l_unite_absente_si_un_grade_gouv_est_invalide(self):
+        self.assert_gouv_reference_rejection(gouv_fragment=(b"grade,G1,A1,", "required_value"))
+
+    def test_signale_aussi_l_unite_absente_si_la_ligne_du_grade_est_tronquee(self):
+        self.next_date = "2027-01-17"
+        self.assert_gouv_reference_rejection(gouv_fragment=(b"grade,G1,A1", "invalid_column_count"))
+
+    def test_signale_aussi_l_unite_absente_si_le_libelle_du_grade_est_mal_quote(self):
+        self.next_date = "2027-01-18"
+        self.assert_gouv_reference_rejection(gouv_fragment=(b'grade,G1,A1,"Grade"x', "invalid_csv"))
+
+    def test_signale_aussi_l_unite_absente_si_le_libelle_du_grade_est_trop_long(self):
+        self.next_date = "2027-01-19"
+        self.assert_gouv_reference_rejection(gouv_fragment=(b'"grade","G1",A1,' + b"X" * 131_073, "invalid_csv"))
+
+    def test_signale_l_unite_absente_si_son_code_figure_sur_une_ligne_de_type_invalide(self):
+        self.next_date = "2027-01-21"
+        self.assert_gouv_reference_rejection(gouv_fragment=INVALID_GOUV_TYPE, replaces_grade=False)
+
+    def test_signale_u2_absente_et_lit_u1_sur_la_ligne_suivante(self):
+        self.next_date = "2027-01-23"
+        self.assert_gouv_reference_rejection(gouv_fragment=U1_QUOTED_AFTER_INVALID_GRADE, replaces_unit_u1=True)
+
+    def test_lit_les_deux_unites_apres_la_ligne_invalide(self):
+        self.next_date = "2027-01-24"
+        self.assert_gouv_reference_rejection(
+            gouv_fragment=U2_AND_U1_AFTER_INVALID_GRADE, replaces_unit_u1=True, unit_u2_absent=False,
+        )
+
+    def test_lit_u2_sur_la_ligne_suivante(self):
+        self.next_date = "2027-01-20"
+        self.assert_gouv_reference_rejection(gouv_fragment=U2_AFTER_INVALID_GRADE, unit_u2_absent=False)
+
+    def test_signale_u2_absente_et_lit_g1_sur_la_ligne_suivante(self):
+        self.next_date = "2027-01-22"
+        self.assert_gouv_reference_rejection(gouv_fragment=G1_AFTER_INVALID_GRADE)
 
 
 class IndependentRejectsEndToEnd(RejectedPullCase):

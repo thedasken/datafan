@@ -33,17 +33,23 @@ class CsvRow:
 
 def read_rows(
     contents: bytes, source: str, columns: tuple[str, ...], rejects: list[Reject],
+    *, malformed_rows: list[CsvRow] | None = None,
 ) -> Iterator[CsvRow]:
     # Une erreur d’encodage sur une ligne ne doit pas masquer les suivantes.
     text = contents.decode("utf-8-sig", errors="surrogateescape")
     stream = io.StringIO(text, newline="")
-    reader = csv.reader(stream, strict=True)
+    reader = None if source == "gouv" else csv.reader(stream, strict=True)
     label = SOURCE_LABELS[source]
+    line_number = 0
     while True:
-        line_number = reader.line_num + 1
         start = stream.tell()
         try:
-            values = next(reader)
+            if reader is None:
+                line_number += 1
+                values = next(csv.reader([next(stream)], strict=True))
+            else:
+                line_number = reader.line_num + 1
+                values = next(reader)
         except StopIteration:
             if line_number == 1:
                 rejects.append(Reject(source, "invalid_header", f"En-tête {label} absent"))
@@ -66,16 +72,23 @@ def read_rows(
                     "invalid_header", detail or f"En-tête {label} attendu : {','.join(columns)}",
                 ))
                 return
-        elif detail:
+            continue
+        if detail:
             rejects.append(row.reject("invalid_csv", detail))
-        elif raw != raw_line:
-            rejects.append(row.reject(
+            if malformed_rows is not None:
+                malformed_rows.append(row)
+            continue
+        if raw != raw_line:
+            reject = row.reject(
                 "invalid_text", f"Caractère invalide dans {label} à la ligne {line_number}",
-            ))
-        elif values:
-            if len(values) != len(columns):
-                rejects.append(row.reject(
-                    "invalid_column_count", f"Ligne {label} invalide : {line_number}",
-                ))
-            else:
-                yield row
+            )
+        elif not values:
+            continue
+        elif len(values) != len(columns):
+            reject = row.reject("invalid_column_count", f"Ligne {label} invalide : {line_number}")
+        else:
+            yield row
+            continue
+        rejects.append(reject)
+        if malformed_rows is not None:
+            malformed_rows.append(row)

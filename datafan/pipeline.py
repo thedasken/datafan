@@ -12,13 +12,12 @@ from botocore.exceptions import ClientError
 from psycopg import sql
 
 from datafan.db import SELECT_GOLD_PERSONNELS, SELECT_GOLD_REFERENTIEL, connect
+from datafan.gouv import GOUV_REFERENTIELS, read_referentiels
 from datafan.personnels import read_ldap, read_si_rh
-from datafan.validation import Reject, SOURCE_LABELS, read_rows
+from datafan.validation import Reject, SOURCE_LABELS
 
 
 SOURCES = ("gouv", "si_rh", "ldap")
-GOUV_REFERENTIELS = {"grade": "grades", "unite": "unites"}
-GOUV_COLUMNS = ("type", "code", "abreviation", "libelle")
 # Serialize publication across the separate silver and gold transactions.
 PIPELINE_LOCK = 0x4441544146414E
 
@@ -76,37 +75,6 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
     return inputs
 
 
-def read_referentiels(contents: bytes, rejects: list[Reject]):
-    referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
-    seen_codes: set[tuple[str, str]] = set()
-    for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects):
-        row_type, code, abreviation, libelle = row.values
-        table = GOUV_REFERENTIELS.get(row_type)
-        if table is None:
-            rejects.append(row.reject(
-                "unknown_type",
-                f"Ligne Gouv invalide à la ligne {row.line_number} : type attendu grade ou unite",
-            ))
-        missing = [field for field, value in zip(GOUV_COLUMNS[1:], row.values[1:]) if not value]
-        if missing:
-            rejects.append(row.reject(
-                "required_value",
-                f"Ligne Gouv invalide à la ligne {row.line_number} : champs manquants {', '.join(missing)}",
-            ))
-        if table is None or not code:
-            continue
-        key = (table, code)
-        if key in seen_codes:
-            rejects.append(row.reject(
-                "duplicate_code", f"Code de {row_type} Gouv en double à la ligne {row.line_number}",
-            ))
-            continue
-        seen_codes.add(key)
-        if not missing:
-            referentiels[table][code] = (code, abreviation, libelle)
-    return referentiels
-
-
 def record_silver_run(
     cursor, pull_date, mapping_version, inputs: dict[str, IngestionInput], rejects: list[Reject],
 ):
@@ -144,14 +112,16 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
         Reject(source, "missing_source", f"Extrait {SOURCE_LABELS[source]} manquant", "missing_source")
         for source in SOURCES if source not in inputs
     ]
-    referentiels = read_referentiels(read_source("gouv"), rejects) if "gouv" in inputs else None
-    # Les références SI RH ne peuvent être vérifiées que contre un extrait Gouv valide.
-    gouv_valid = not any(reject.source == "gouv" for reject in rejects)
+    referentiels, codes_gouv = None, None
+    if "gouv" in inputs:
+        referentiels, codes_gouv = read_referentiels(read_source("gouv"), rejects)
+        if any(reject.source == "gouv" and reject.rule == "invalid_header" for reject in rejects):
+            codes_gouv = None
     comptes = read_ldap(read_source("ldap"), rejects) if "ldap" in inputs else {}
     personnels, affectations = (), ()
     if "si_rh" in inputs:
         personnels, affectations = read_si_rh(
-            read_source("si_rh"), comptes, mappings, referentiels if gouv_valid else None, rejects,
+            read_source("si_rh"), comptes, mappings, codes_gouv, rejects,
         )
     if rejects:
         with conn.transaction(), conn.cursor() as cursor:
