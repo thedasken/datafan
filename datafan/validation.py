@@ -24,6 +24,7 @@ class CsvRow:
     raw_line: str
     values: list[str]
     multiline_csv_error: bool = False
+    unexpected_after_quote: bool = False
 
     def reject(self, rule: str, detail: str, *, cross_source: bool = False) -> Reject:
         return Reject(
@@ -45,6 +46,7 @@ def read_rows(
         line_number = reader.line_num + 1
         start = stream.tell()
         multiline_csv_error = False
+        unexpected_after_quote = False
         try:
             values = next(reader)
         except StopIteration:
@@ -54,6 +56,7 @@ def read_rows(
         except csv.Error as error:
             values = []
             multiline_csv_error = reader.line_num > line_number
+            unexpected_after_quote = str(error) == "',' expected after '\"'"
             detail = f"Syntaxe CSV {label} invalide à la ligne {line_number} : {error}"
         else:
             detail = None
@@ -63,7 +66,7 @@ def read_rows(
         raw_line = raw.encode("utf-8", errors="surrogateescape").decode(
             "utf-8", errors="backslashreplace",
         ).replace("\0", r"\x00")
-        row = CsvRow(source, line_number, raw_line, values, multiline_csv_error)
+        row = CsvRow(source, line_number, raw_line, values, multiline_csv_error, unexpected_after_quote)
         if line_number == 1:
             if detail or tuple(values) != columns:
                 rejects.append(row.reject(

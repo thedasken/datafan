@@ -669,13 +669,20 @@ class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
         )
 
     def test_signale_l_unite_absente_sans_conclure_a_l_absence_de_l_unite_absorbee(self):
-        for date, label in ((20, b"Unite un"), (23, b'"Unite un, section A"')):
-            with self.subTest(libelle=label):
-                self.next_date = f"2027-01-{date}"
-                self.assert_missing_mapped_unit(
-                    invalid_row=(b'grade,G1,A1,"Grade\nunite,U1,A1,' + label, "invalid_csv"),
-                    swallowed_unit=True,
-                )
+        self.next_date = "2027-01-23"
+        self.assert_missing_mapped_unit(
+            invalid_row=(
+                b'grade,G1,A1,"Grade\nunite,U2,A2,Unite deux\nunite,U1,A1,"Unite un, section A"',
+                "invalid_csv",
+            ),
+            swallowed_unit=True,
+        )
+
+    def test_signale_l_unite_absente_si_son_code_figure_dans_un_libelle_multiligne(self):
+        self.next_date = "2027-01-20"
+        self.assert_missing_mapped_unit(
+            invalid_row=(b'grade,G1,A1,"Grade\nunite,U2,A2,Unite deux', "invalid_csv"),
+        )
 
     def test_signale_l_unite_absente_sans_conclure_a_l_absence_du_grade_apres_un_guillemet_ouvert(self):
         self.next_date = "2027-01-22"
