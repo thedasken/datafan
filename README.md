@@ -44,7 +44,13 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
-Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Chaque pull request lance la même commande qu’en local.
+Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
+
+```sh
+python3 -m unittest tests.test_grades_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
+```
+
+Lancer la suite complète sur les changements finaux. Chaque pull request exécute la même commande.
 
 ```sh
 just test-e2e
@@ -52,7 +58,7 @@ just test-e2e
 
 ## Contribuer
 
-1. **Périmètre et tests.** Lire les critères d’acceptation du ticket MVP avant d’implémenter une fonctionnalité. Vérifier les comportements à la frontière de bout en bout, du pull de CSV simulés aux réponses HTTP.
+1. **Périmètre et tests.** Lire les critères d’acceptation du ticket MVP avant d’implémenter une fonctionnalité. Vérifier les comportements à la frontière de bout en bout, du pull de CSV simulés aux réponses HTTP. Pour un nouvel endpoint gold, partir d’une base vierge et tester la réponse après l’échec du premier pull, puis après une première publication réussie avec un résultat vide si ce cas est valide.
 2. **Vocabulaire.** Utiliser les termes du domaine dans le code, les tests et les tickets. Le NID reste interne à DATA FAN. L’`uid` est la seule clé de personne exposée aux consommateurs autorisés. [Glossaire](GLOSSARY.md)
 3. **Transformation.** Avant de modifier la sélection des extraits ou la traçabilité, vérifier les décisions sur le rejet de run et la version des mappings. [ADR 0001 sur les extraits du jour](docs/adr/0001-pas-de-repli-sur-fichier-precedent.md) · [ADR 0002 sur le lineage des mappings](docs/adr/0002-version-des-mappings-dans-le-lineage.md)
 4. **Agents.** Consulter les instructions du dépôt pour le suivi des tickets, les labels de triage et la lecture de la documentation du domaine. [AGENTS.md](AGENTS.md)
