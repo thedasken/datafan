@@ -49,9 +49,11 @@ Les [exemples CSV](examples/extraits) utilisent des identifiants fictifs. Chaque
 
 | Source | En-tête | Contenu |
 | --- | --- | --- |
-| Gouv | `type,code,abreviation,libelle` | Une ligne par code de type `grade` ou `unite`. |
+| Gouv | `type,code,abreviation,libelle` | Un enregistrement par ligne physique pour chaque code de type `grade` ou `unite`. |
 | SI RH | `nid,code_grade,code_unite,date_debut,date_fin` | Une ligne par affectation. Répéter le NID et le grade à chaque affectation du même personnel. Les dates de début sont distinctes par NID. Pour un personnel sans affectation, laisser vides le code d’unité et les deux dates. |
 | LDAP | `nid,uid` | Une ligne par compte. Une ligne sans NID représente une adresse fonctionnelle et est ignorée. |
+
+Dans Gouv, les champs peuvent contenir des virgules entre guillemets et des guillemets doublés. Les retours à la ligne sont interdits dans les champs, même entre guillemets. Les lignes vides après l’en-tête sont ignorées. Cette règle s’applique uniquement à Gouv. [ADR 0003](docs/adr/0003-csv-gouv-par-ligne-physique.md)
 
 Le silver applique le [mapping versionné](datafan/mappings.json) aux codes SI RH et rapproche SI RH et LDAP par NID. Par exemple, `RH-G1` devient `G1` et `RH-U1` devient `U1`. Il conserve les personnels SI RH sans correspondance LDAP et les dates métier de leurs affectations.
 
@@ -65,9 +67,7 @@ Les services et leurs paramètres sont définis dans [compose.yml](compose.yml).
 
 Si un extrait du pull manque ou contient des erreurs, la commande se termine en échec et affiche le numéro du run silver rejeté. Les extraits disponibles restent dans le bronze et l’API continue de servir la dernière publication réussie. Après correction à la source, relancer le pull avec la même date.
 
-Si un guillemet non fermé dans Gouv absorbe une ligne CSV complète du même type (`grade` ou `unite`), la présence du code de cette ligne est incertaine. Pour une ligne d’un autre type, cette règle s’applique uniquement si un guillemet sur cette ligne interrompt la lecture par une erreur de syntaxe CSV. Le rapport signale l’erreur CSV et continue de signaler les codes dont l’absence est établie dans les deux référentiels.
-
-Par exemple, dans un libellé de grade ouvert jusqu’à la fin du fichier, le texte `unite,U1,A1,Unite un` laisse le code U1 absent. Si la ligne est `unite,U1,A1,"Unite un, section A"` et que son guillemet déclenche l’erreur de lecture, la présence de U1 est incertaine. Dans les deux cas, une affectation vers U2 reste rejetée si U2 est absent.
+Après un en-tête Gouv valide, chaque ligne est vérifiée indépendamment. Un guillemet ouvert en fin de ligne produit un rejet `file` sur cette ligne et la validation reprend à la ligne suivante. Un couple type/code lisible reste pris en compte pour les contrôles SI RH même si sa ligne est invalide, par exemple si le libellé est vide. En l’absence d’une déclaration identifiable du type attendu dans l’extrait du jour, le rapport signale un rejet `cross_source` pour la référence mappée.
 
 Dans `just psql`, remplacer `42` par le numéro affiché pour consulter le rapport.
 

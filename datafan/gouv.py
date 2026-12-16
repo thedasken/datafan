@@ -1,7 +1,4 @@
-import csv
-import io
 import re
-from typing import Iterator
 
 from datafan.validation import CsvRow, Reject, read_rows
 
@@ -18,8 +15,7 @@ def read_gouv_identity(row: CsvRow) -> tuple[str, str] | None:
             return row.values[0], row.values[1]
         return None
 
-    # Seul le début de l’enregistrement peut identifier un code.
-    # Les lignes suivantes peuvent appartenir à un libellé entre guillemets.
+    # Une erreur après les deux premiers champs laisse leur identité lisible.
     match = GOUV_IDENTITY_PREFIX.match(row.raw_line)
     if match is None:
         return None
@@ -28,23 +24,6 @@ def read_gouv_identity(row: CsvRow) -> tuple[str, str] | None:
         for field in match.groups()
     )
     return row_type, code
-
-
-def read_uncertain_gouv_codes(row: CsvRow, row_type: str) -> Iterator[tuple[str, str]]:
-    lines = io.StringIO(row.raw_line, newline="").readlines()
-    for index, line in enumerate(lines[1:], start=1):
-        try:
-            values = next(csv.reader([line], strict=True), [])
-        except csv.Error:
-            continue
-        if len(values) != len(GOUV_COLUMNS) or not all(values):
-            continue
-        # Pour un autre type, seul le guillemet qui interrompt le lecteur
-        # indique qu’une ligne complète a pu être absorbée.
-        if values[0] == row_type or (row.unexpected_after_quote and index == len(lines) - 1):
-            table = GOUV_REFERENTIELS.get(values[0])
-            if table is not None:
-                yield table, values[1]
 
 
 def read_referentiels(contents: bytes, rejects: list[Reject]):
@@ -81,8 +60,4 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
         table = GOUV_REFERENTIELS.get(row_type)
         if table is not None and code:
             codes_gouv[table].add(code)
-        if row.multiline_csv_error:
-            # Ces codes servent seulement à écarter un constat d’absence.
-            for table, code in read_uncertain_gouv_codes(row, row_type):
-                codes_gouv[table].add(code)
     return referentiels, codes_gouv
