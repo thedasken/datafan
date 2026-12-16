@@ -669,6 +669,12 @@ class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
             invalid_row=(b'grade,G1,A1,"Grade\nunite,U2,A2,Unite deux', "invalid_csv"),
         )
 
+    def test_signale_l_unite_absente_sans_conclure_a_l_absence_du_grade_apres_un_guillemet_ouvert(self):
+        self.next_date = "2027-01-22"
+        self.assert_missing_mapped_unit(
+            invalid_row=(b'grade,G9,A9,"Grade neuf\ngrade,G1,A1,Grade un', "invalid_csv"),
+        )
+
 
 class IndependentRejectsEndToEnd(RejectedPullCase):
     def test_signale_les_erreurs_independantes_sur_les_extraits_disponibles(self):

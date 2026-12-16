@@ -1,11 +1,13 @@
 import argparse
+import csv
 from datetime import date
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 import boto3
 from botocore.config import Config
@@ -97,6 +99,20 @@ def read_gouv_identity(row: CsvRow) -> tuple[str, str] | None:
     return row_type, code
 
 
+def read_uncertain_gouv_codes(row: CsvRow, row_type: str) -> Iterator[str]:
+    # Après un guillemet non fermé, une ligne complète du même type peut être
+    # un enregistrement absorbé. Son code ne suffit pas à établir une présence.
+    lines = io.StringIO(row.raw_line, newline="")
+    next(lines, None)
+    for line in lines:
+        try:
+            values = next(csv.reader([line], strict=True), [])
+        except csv.Error:
+            continue
+        if len(values) == len(GOUV_COLUMNS) and values[0] == row_type and all(values):
+            yield values[1]
+
+
 def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
     codes_gouv: dict[str, set[str]] = {table: set() for table in referentiels}
@@ -132,8 +148,13 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
             continue
         row_type, code = identity
         table = GOUV_REFERENTIELS.get(row_type)
-        if table is not None and code:
+        if table is None:
+            continue
+        if code:
             codes_gouv[table].add(code)
+        if row.open_quote_at_eof:
+            # Ces codes servent seulement à écarter un constat d’absence.
+            codes_gouv[table].update(read_uncertain_gouv_codes(row, row_type))
     return referentiels, codes_gouv
 
 
