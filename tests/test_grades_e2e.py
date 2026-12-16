@@ -144,8 +144,8 @@ class GradesEndToEnd(GradesComposeCase):
         self.assertEqual(status, 403)
         self.assertEqual(set(body), {"detail"})
         for unite in EXPECTED_UNITS:
-            self.assertNotIn(unite["code"], body["detail"])
-            self.assertNotIn(unite["libelle"], body["detail"])
+            for value in unite.values():
+                self.assertNotIn(value, body["detail"])
 
     def test_acces_aux_grades_selon_le_role_applicatif(self):
         cases = [
