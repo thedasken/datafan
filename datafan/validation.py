@@ -70,6 +70,13 @@ def read_rows(
             continue
         if detail:
             rejects.append(row.reject("invalid_csv", detail))
+            if malformed_rows is not None:
+                # La lecture permissive récupère les champs lisibles pour le diagnostic.
+                try:
+                    values = next(csv.reader(io.StringIO(raw, newline=""), strict=False), [])
+                except csv.Error:
+                    continue
+                malformed_rows.append(CsvRow(source, line_number, raw_line, values))
             continue
         if raw != raw_line:
             reject = row.reject(

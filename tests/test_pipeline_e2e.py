@@ -646,6 +646,10 @@ class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
         self.next_date = "2027-01-17"
         self.assert_missing_mapped_unit(invalid_grade=(b"grade,G1,A1", "invalid_column_count"))
 
+    def test_signale_aussi_l_unite_absente_si_le_libelle_du_grade_est_mal_quote(self):
+        self.next_date = "2027-01-18"
+        self.assert_missing_mapped_unit(invalid_grade=(b'grade,G1,A1,"Grade"x', "invalid_csv"))
+
 
 class IndependentRejectsEndToEnd(RejectedPullCase):
     def test_signale_les_erreurs_independantes_sur_les_extraits_disponibles(self):
