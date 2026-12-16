@@ -18,7 +18,7 @@ def test_cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
 def run_class(test_ids: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "unittest", "-v", *test_ids],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
     )
 
 
@@ -47,11 +47,16 @@ def main() -> int:
     failed = 0
     print(f"{suite.countTestCases()} tests dans {len(classes)} classes, {args.jobs} tâches en parallèle.", flush=True)
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
-        futures = {executor.submit(run_class, test_ids): name for name, test_ids in classes.items()}
-        for future in as_completed(futures):
-            result = future.result()
-            print(f"\n{futures[future]}\n{result.stdout}", end="", flush=True)
-            failed += bool(result.returncode)
+        try:
+            futures = {executor.submit(run_class, test_ids): name for name, test_ids in classes.items()}
+            for future in as_completed(futures):
+                result = future.result()
+                print(f"\n{futures[future]}\n{result.stdout}", end="", flush=True)
+                failed += bool(result.returncode)
+        except KeyboardInterrupt:
+            executor.shutdown(wait=False, cancel_futures=True)
+            print("\nClasses en attente annulées. Les classes actives terminent leur nettoyage.", flush=True)
+            return 130
     print(f"\n{len(classes)} classes en {monotonic() - start:.1f} s, {failed} en échec.", flush=True)
     return int(failed > 0)
 

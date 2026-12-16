@@ -83,13 +83,17 @@ ORDER BY reject_id;
 
 Pour une correction de validation, lancer `just test-validation`. Ces tests vérifient les diagnostics du SI RH et de LDAP ainsi que les rejets SI RH liés aux références Gouv, sans démarrer Compose.
 
+Si une correction modifie un rapport de rejet, reproduire le cas dans `test-validation` et vérifier la liste exacte des diagnostics, y compris les rejets qui doivent être absents. Si la correction change la façon de reconnaître un enregistrement, faire valider le contrat CSV avant de modifier le lecteur.
+
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
 
 ```sh
 python3 -m unittest tests.test_pipeline_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
 ```
 
-Garder les tests ciblés pendant les corrections de revue, puis lancer la suite de bout en bout sur la révision finale. Sur chaque pull request, la CI lance `just test-validation` avant `just test-e2e`. La suite exécute deux classes Compose en parallèle. Utiliser `just test-e2e 1` pour une exécution séquentielle.
+Garder les tests ciblés pendant les corrections de revue, puis lancer la suite de bout en bout sur la révision finale. La suite exécute deux classes Compose en parallèle. Utiliser `just test-e2e 1` pour une exécution séquentielle. Avec `Ctrl+C`, les classes en attente sont annulées et les classes actives terminent leur nettoyage.
+
+Sur chaque pull request, la CI lance `just test-validation`, `just type-check` et `just test-e2e`. Le contrôle de types utilise `uv` et les dépendances verrouillées du projet.
 
 ```sh
 just test-e2e
