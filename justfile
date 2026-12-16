@@ -8,7 +8,7 @@ up:
     docker compose up -d --wait
 
 test-validation:
-    python3 -m unittest tests.test_validation tests.test_run_e2e -v
+    python3 -m unittest tests.test_validation tests.test_e2e_runner -v
 
 type-check:
     uv sync --locked --no-install-project
