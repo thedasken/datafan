@@ -78,6 +78,7 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
 
 def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
+    seen_codes: set[tuple[str, str]] = set()
     for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects):
         row_type, code, abreviation, libelle = row.values
         table = GOUV_REFERENTIELS.get(row_type)
@@ -92,15 +93,17 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
                 "required_value",
                 f"Ligne Gouv invalide à la ligne {row.line_number} : champs manquants {', '.join(missing)}",
             ))
-        if table is None or missing:
+        if table is None or not code:
             continue
-        referentiel = referentiels[table]
-        if code in referentiel:
+        key = (table, code)
+        if key in seen_codes:
             rejects.append(row.reject(
                 "duplicate_code", f"Code de {row_type} Gouv en double à la ligne {row.line_number}",
             ))
             continue
-        referentiel[code] = (code, abreviation, libelle)
+        seen_codes.add(key)
+        if not missing:
+            referentiels[table][code] = (code, abreviation, libelle)
     return referentiels
 
 

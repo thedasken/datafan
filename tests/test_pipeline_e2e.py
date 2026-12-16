@@ -569,6 +569,8 @@ class IndependentRejectsEndToEnd(RejectedPullCase):
         before = self.published_state()
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            gouv = sources / "gouv.csv"
+            gouv.write_bytes(gouv.read_bytes() + b"grade,G9,A9,\ngrade,G9,,Grade neuf\n")
             ldap = sources / "ldap.csv"
             ldap.write_bytes(ldap.read_bytes() + (
                 b"NID-DEMO-001,d.autre\nNID-DEMO-002,d.autre\nNID-DEMO-003,bad\xff\n"
@@ -576,13 +578,16 @@ class IndependentRejectsEndToEnd(RejectedPullCase):
             si_rh = sources / "si_rh.csv"
             si_rh.write_bytes(si_rh.read_bytes() + b"NID-DEMO-002,,,invalide,\nNID-DEMO-003,RH-ABSENT,,,\n")
             extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
-            with self.assertRaisesRegex(RuntimeError, r"Relation NID–uid LDAP non unique"):
+            with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, self.next_date)
 
-        _, rejects = self.assert_rejection(before, extracts, error_count=7)
+        _, rejects = self.assert_rejection(before, extracts, error_count=10)
         self.assertCountEqual(
             [(r["source"], r["line_number"], r["scope"], r["rule"]) for r in rejects],
             [
+                ("gouv", 6, "file", "required_value"),
+                ("gouv", 7, "file", "required_value"),
+                ("gouv", 7, "file", "duplicate_code"),
                 ("ldap", 3, "file", "duplicate_ldap_identity"),
                 ("ldap", 4, "file", "duplicate_ldap_identity"),
                 ("ldap", 5, "file", "invalid_text"),
