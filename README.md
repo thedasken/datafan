@@ -47,7 +47,7 @@ Les services et leurs paramètres sont définis dans [compose.yml](compose.yml).
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
 
 ```sh
-python3 -m unittest tests.test_grades_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
+python3 -m unittest tests.test_pipeline_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
 ```
 
 Lancer la suite complète sur les changements finaux. Chaque pull request exécute la même commande.
