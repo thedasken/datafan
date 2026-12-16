@@ -16,7 +16,7 @@ from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ROOT / "examples" / "grades"
+SOURCES = ROOT / "examples" / "extraits"
 PULL_DATE = "2027-01-15"
 EXPECTED_GRADES = [
     {"code": "G1", "abreviation": "A1", "libelle": "Grade un"},

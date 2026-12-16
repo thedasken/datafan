@@ -34,13 +34,13 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
 4. Lancer le pull et consulter les référentiels publiés.
 
    ```sh
-   docker compose run --rm --no-deps -T -v "$PWD/examples/grades:/sources:ro" api \
+   docker compose run --rm --no-deps -T -v "$PWD/examples/extraits:/sources:ro" api \
      python -m datafan.pipeline --date 2027-01-15 --sources /sources
    curl -fsS -H 'X-API-Key: cle-factice-grades' http://127.0.0.1:8000/grades
    curl -fsS -H 'X-API-Key: cle-factice-unites' http://127.0.0.1:8000/unites
    ```
 
-   Les réponses contiennent les grades fictifs `G1` et `G2` et les unités fictives `U1` et `U2`. Les [exemples CSV](examples/grades) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. Le pipeline charge les lignes de type `grade` et `unite` dans le silver, puis publie les deux référentiels dans le même run gold. Les trois extraits complets sont conservés dans le bronze.
+   Les réponses contiennent les grades fictifs `G1` et `G2` et les unités fictives `U1` et `U2`. Les [exemples CSV](examples/extraits) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. Le pipeline charge les lignes de type `grade` et `unite` dans le silver, puis publie les deux référentiels dans le même run gold. Les trois extraits complets sont conservés dans le bronze.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
