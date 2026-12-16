@@ -1,10 +1,12 @@
 import argparse
 from datetime import date
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
-from typing import NamedTuple
+import re
+from typing import Iterator, NamedTuple
 
 import boto3
 from botocore.config import Config
@@ -19,6 +21,8 @@ from datafan.validation import CsvRow, Reject, SOURCE_LABELS, read_rows
 SOURCES = ("gouv", "si_rh", "ldap")
 GOUV_REFERENTIELS = {"grade": "grades", "unite": "unites"}
 GOUV_COLUMNS = ("type", "code", "abreviation", "libelle")
+CSV_FIELD = r'("(?:[^"\r\n]|"")*+"|(?:[^",\r\n][^,\r\n]*)?)'
+GOUV_IDENTITY_PREFIX = re.compile(rf"{CSV_FIELD},{CSV_FIELD}(?=,|[\r\n]|$)")
 # Serialize publication across the separate silver and gold transactions.
 PIPELINE_LOCK = 0x4441544146414E
 
@@ -76,6 +80,25 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
     return inputs
 
 
+def read_gouv_code_candidates(row: CsvRow) -> Iterator[tuple[str, str]]:
+    if row.values:
+        if len(row.values) >= 2:
+            yield row.values[0], row.values[1]
+        return
+
+    # Une erreur de syntaxe peut absorber plusieurs lignes physiques. Un type et un
+    # code lisibles sur ces lignes empêchent de conclure à l’absence du code.
+    for line in io.StringIO(row.raw_line, newline=""):
+        match = GOUV_IDENTITY_PREFIX.match(line)
+        if match is not None:
+            row_type, code = (
+                field[1:-1].replace('""', '"') if field.startswith('"') else field
+                for field in match.groups()
+            )
+            if row_type in GOUV_REFERENTIELS:
+                yield row_type, code
+
+
 def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
     codes_gouv: dict[str, set[str]] = {table: set() for table in referentiels}
@@ -88,6 +111,7 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
                 "unknown_type",
                 f"Ligne Gouv invalide à la ligne {row.line_number} : type attendu grade ou unite",
             ))
+            malformed_rows.append(row)
         missing = [field for field, value in zip(GOUV_COLUMNS[1:], row.values[1:]) if not value]
         if missing:
             rejects.append(row.reject(
@@ -105,12 +129,16 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
         if not missing:
             referentiels[table][code] = (code, abreviation, libelle)
 
-    # Une ligne rejetée peut tout de même contenir un type et un code lisibles.
     for row in malformed_rows:
-        if len(row.values) >= 2:
-            row_type, code = row.values[:2]
+        for row_type, code in read_gouv_code_candidates(row):
+            if not code:
+                continue
             table = GOUV_REFERENTIELS.get(row_type)
-            if table is not None and code:
+            if table is None:
+                # Avec un type invalide, le code peut relever des deux référentiels.
+                for codes in codes_gouv.values():
+                    codes.add(code)
+            else:
                 codes_gouv[table].add(code)
     return referentiels, codes_gouv
 

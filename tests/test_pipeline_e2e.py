@@ -650,6 +650,37 @@ class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
         self.next_date = "2027-01-18"
         self.assert_missing_mapped_unit(invalid_grade=(b'grade,G1,A1,"Grade"x', "invalid_csv"))
 
+    def test_signale_aussi_l_unite_absente_si_le_libelle_du_grade_est_trop_long(self):
+        self.next_date = "2027-01-19"
+        self.assert_missing_mapped_unit(invalid_grade=(b'"grade","G1",A1,' + b"X" * 131_073, "invalid_csv"))
+
+    def test_signale_aussi_l_unite_absente_si_le_type_du_grade_est_invalide(self):
+        self.next_date = "2027-01-21"
+        self.assert_missing_mapped_unit(invalid_grade=(b"grdae,G1,A1,Grade un", "unknown_type"))
+
+    def test_ne_signale_pas_l_unite_lisible_apres_un_guillemet_non_ferme(self):
+        self.next_date = "2027-01-20"
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            (sources / "gouv.csv").write_bytes(
+                b'type,code,abreviation,libelle\ngrade,G1,A1,"Grade\nunite,U1,A1,Unite un\n'
+            )
+            si_rh = sources / "si_rh.csv"
+            si_rh.write_bytes(si_rh.read_bytes() + b"NID-DEMO-001,RH-G1,RH-U2,2027-01-02,\n")
+            extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
+                self.run_pull(sources, self.next_date)
+
+        inputs, rejects = self.assert_rejection(before, extracts, error_count=2)
+        self.assertCountEqual(
+            [(r["scope"], r["source"], r["ingestion_run_id"], r["line_number"]) for r in rejects],
+            [("file", "gouv", inputs["gouv"]["run_id"], 2),
+             ("cross_source", "si_rh", inputs["si_rh"]["run_id"], 3)],
+        )
+        self.assertIn("'U2'", next(r["detail"] for r in rejects if r["scope"] == "cross_source"))
+
 
 class IndependentRejectsEndToEnd(RejectedPullCase):
     def test_signale_les_erreurs_independantes_sur_les_extraits_disponibles(self):
