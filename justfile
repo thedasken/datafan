@@ -8,7 +8,11 @@ up:
     docker compose up -d --wait
 
 test-validation:
-    python3 -m unittest tests.test_validation -v
+    python3 -m unittest tests.test_validation tests.test_run_e2e -v
+
+type-check:
+    uv sync --locked --no-install-project
+    uvx ty@1.4.0 check --python .venv datafan tests
 
 test-e2e jobs="2":
     python3 -m tests.run_e2e --jobs {{quote(jobs)}}
