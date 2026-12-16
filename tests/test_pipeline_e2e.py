@@ -563,6 +563,84 @@ class MissingExtractEndToEnd(RejectedPullCase):
         )
 
 
+class LdapIdentityRejectCase(RejectedPullCase):
+    def assert_ldap_duplicate(self, duplicate):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            ldap = sources / "ldap.csv"
+            ldap.write_bytes(ldap.read_bytes() + duplicate + b"\n")
+            extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
+                self.run_pull(sources, self.next_date)
+
+        inputs, (reject,) = self.assert_rejection(before, extracts, error_count=1)
+        self.assertEqual(
+            (reject["scope"], reject["source"], reject["ingestion_run_id"],
+             reject["rule"], reject["line_number"], reject["raw_line"]),
+            ("file", "ldap", inputs["ldap"]["run_id"], "duplicate_ldap_identity", 3, duplicate.decode()),
+        )
+        self.assertIn("Relation NID–uid LDAP non unique", reject["detail"])
+
+
+class DuplicateLdapNidEndToEnd(LdapIdentityRejectCase):
+    def test_rejette_un_nid_lie_a_deux_uid(self):
+        self.assert_ldap_duplicate(b"NID-DEMO-001,d.autre")
+
+
+class DuplicateLdapUidEndToEnd(LdapIdentityRejectCase):
+    def test_rejette_un_uid_lie_a_deux_nid(self):
+        self.assert_ldap_duplicate(b"NID-DEMO-002,d.demo")
+
+
+class MissingMappedUnitRejectCase(RejectedPullCase):
+    def assert_missing_mapped_unit(self, *, invalid_grade=False):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            gouv = sources / "gouv.csv"
+            rows = [row for row in gouv.read_bytes().splitlines(keepends=True) if not row.startswith(b"unite,U2,")]
+            if invalid_grade:
+                rows = [row for row in rows if not row.startswith(b"grade,G1,")]
+                rows.append(b"grade,G1,A1,\n")
+            gouv.write_bytes(b"".join(rows))
+            si_rh = sources / "si_rh.csv"
+            affectation = b"NID-DEMO-001,RH-G1,RH-U2,2027-01-01,"
+            si_rh.write_bytes(si_rh.read_bytes().splitlines(keepends=True)[0] + affectation + b"\n")
+            extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
+                self.run_pull(sources, self.next_date)
+
+        inputs, rejects = self.assert_rejection(before, extracts, error_count=2 if invalid_grade else 1)
+        cross_source = [reject for reject in rejects if reject["scope"] == "cross_source"]
+        self.assertEqual(len(cross_source), 1)
+        reject = cross_source[0]
+        self.assertEqual(
+            (reject["source"], reject["ingestion_run_id"], reject["line_number"], reject["raw_line"]),
+            ("si_rh", inputs["si_rh"]["run_id"], 2, affectation.decode()),
+        )
+        self.assertIn("'U2'", reject["detail"])
+        if invalid_grade:
+            (reject,) = [reject for reject in rejects if reject["scope"] == "file"]
+            self.assertEqual(
+                (reject["source"], reject["ingestion_run_id"], reject["line_number"],
+                 reject["raw_line"], reject["rule"]),
+                ("gouv", inputs["gouv"]["run_id"], 4, "grade,G1,A1,", "required_value"),
+            )
+
+
+class MissingMappedUnitEndToEnd(MissingMappedUnitRejectCase):
+    def test_rejette_une_affectation_vers_une_unite_harmonisee_absente_de_gouv(self):
+        self.assert_missing_mapped_unit()
+
+
+class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
+    def test_signale_aussi_l_unite_absente_si_un_grade_gouv_est_invalide(self):
+        self.assert_missing_mapped_unit(invalid_grade=True)
+
+
 class IndependentRejectsEndToEnd(RejectedPullCase):
     def test_signale_les_erreurs_independantes_sur_les_extraits_disponibles(self):
         self.run_pull(SOURCES, PULL_DATE)

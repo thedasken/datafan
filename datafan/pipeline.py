@@ -78,7 +78,6 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
 
 def read_referentiels(contents: bytes, rejects: list[Reject]):
     referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
-    seen_codes: set[tuple[str, str]] = set()
     for row in read_rows(contents, "gouv", GOUV_COLUMNS, rejects):
         row_type, code, abreviation, libelle = row.values
         table = GOUV_REFERENTIELS.get(row_type)
@@ -95,15 +94,13 @@ def read_referentiels(contents: bytes, rejects: list[Reject]):
             ))
         if table is None or not code:
             continue
-        key = (table, code)
-        if key in seen_codes:
+        if code in referentiels[table]:
             rejects.append(row.reject(
                 "duplicate_code", f"Code de {row_type} Gouv en double à la ligne {row.line_number}",
             ))
             continue
-        seen_codes.add(key)
-        if not missing:
-            referentiels[table][code] = (code, abreviation, libelle)
+        # Un code présent reste vérifiable même si sa ligne bloque la publication.
+        referentiels[table][code] = (code, abreviation, libelle)
     return referentiels
 
 
@@ -145,13 +142,13 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
         for source in SOURCES if source not in inputs
     ]
     referentiels = read_referentiels(read_source("gouv"), rejects) if "gouv" in inputs else None
-    # Les références SI RH ne peuvent être vérifiées que contre un extrait Gouv valide.
-    gouv_valid = not any(reject.source == "gouv" for reject in rejects)
+    if any(reject.source == "gouv" and reject.rule == "invalid_header" for reject in rejects):
+        referentiels = None
     comptes = read_ldap(read_source("ldap"), rejects) if "ldap" in inputs else {}
     personnels, affectations = (), ()
     if "si_rh" in inputs:
         personnels, affectations = read_si_rh(
-            read_source("si_rh"), comptes, mappings, referentiels if gouv_valid else None, rejects,
+            read_source("si_rh"), comptes, mappings, referentiels, rejects,
         )
     if rejects:
         with conn.transaction(), conn.cursor() as cursor:

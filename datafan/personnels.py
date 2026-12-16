@@ -32,14 +32,14 @@ def read_ldap(contents: bytes, rejects: list[Reject]) -> dict[str, str]:
 
 def harmonize(code, table, mappings, referentiels, row: CsvRow, rejects: list[Reject]) -> str | None:
     harmonized = mappings[table].get(code)
-    if harmonized is None or (referentiels is not None and harmonized not in referentiels[table]):
-        rejects.append(row.reject(
-            "unmapped_reference",
-            f"Code SI RH {code!r} sans correspondance Gouv dans {table}, ligne {row.line_number}",
-            cross_source=True,
-        ))
-        return None
-    return harmonized
+    if harmonized is None:
+        detail = f"Code SI RH {code!r} sans correspondance Gouv dans {table}"
+    elif referentiels is not None and harmonized not in referentiels[table]:
+        detail = f"Code SI RH {code!r} harmonisé en {harmonized!r}, absent de Gouv dans {table}"
+    else:
+        return harmonized
+    rejects.append(row.reject("unmapped_reference", f"{detail}, ligne {row.line_number}", cross_source=True))
+    return None
 
 
 def parse_affectation_date(value: str, field: str, row: CsvRow, rejects: list[Reject]) -> date | None:
