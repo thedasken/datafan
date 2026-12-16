@@ -61,6 +61,20 @@ Les dates utilisent le format `AAAA-MM-JJ`. Une affectation est courante de sa d
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
+### Consulter un rapport de rejet
+
+Si un extrait du pull manque ou contient des erreurs, la commande se termine en échec et affiche le numéro du run silver rejeté. Les extraits disponibles restent dans le bronze et l’API continue de servir la dernière publication réussie. Après correction à la source, relancer le pull avec la même date.
+
+Dans `just psql`, remplacer `42` par le numéro affiché pour consulter le rapport.
+
+```sql
+\set run_id 42
+SELECT scope, source, ingestion_run_id, line_number, raw_line, rule, detail
+FROM rejects
+WHERE transform_run_id = :run_id
+ORDER BY reject_id;
+```
+
 ### Tests de bout en bout
 
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.

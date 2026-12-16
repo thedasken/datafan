@@ -409,7 +409,158 @@ class SameDayGradesEndToEnd(GradesComposeCase):
                 self.run_pull(sources, pull_date)
             self.assertEqual(self.query(publication_query), publication_before)
             self.assert_grade_label("Grade un")
+            latest = self.ingestion_entries(pull_date)[-1]
+            self.assertEqual(latest["content_hash"], hashlib.sha256(gouv.read_bytes()).hexdigest())
+            self.assertEqual(self.query(
+                "SELECT json_agg(i.ingestion_run_id) FROM transform_runs AS t "
+                "JOIN transform_run_inputs AS i ON i.transform_run_id = t.run_id "
+                "JOIN ingestion_runs AS b ON b.run_id = i.ingestion_run_id "
+                f"WHERE t.status = 'rejected' AND t.pull_date = DATE '{pull_date}' "
+                "AND b.source = 'gouv'"
+            ), [latest["run_id"]])
             self.restore_original_and_assert(sources, pull_date, original, original_entries)
+
+
+class RejectedPullCase(GradesComposeCase):
+    next_date = "2027-01-16"
+
+    def published_state(self):
+        tables = {
+            "silver.grades": "code",
+            "silver.unites": "code",
+            "silver.personnels": "nid",
+            "silver.affectations": "nid, date_debut",
+            "gold.grades": "code",
+            "gold.unites": "code",
+            "gold.personnels": "uid",
+            "exploit": "table_name",
+        }
+        return (
+            {table: self.query(f"SELECT json_agg(t ORDER BY {order}) FROM {table} AS t")
+             for table, order in tables.items()},
+            self.request_grades("cle-factice-grades"),
+            self.request_snapshot("/unites", "cle-factice-unites"),
+            self.request_snapshot("/personnels", "cle-factice-annuaire"),
+        )
+
+    def silver_run(self, status):
+        runs = self.query(
+            "SELECT coalesce(json_agg(t), '[]'::json) FROM transform_runs AS t WHERE stage = 'silver' "
+            f"AND status = '{status}' AND pull_date = DATE '{self.next_date}'"
+        )
+        self.assertEqual(len(runs), 1)
+        return runs[0]
+
+    def run_inputs(self, run_id):
+        return self.query(
+            "SELECT json_object_agg(i.source, row_to_json(i)) "
+            "FROM transform_run_inputs AS t JOIN ingestion_runs AS i "
+            "ON i.run_id = t.ingestion_run_id "
+            f"WHERE t.transform_run_id = {run_id}"
+        )
+
+    def assert_rejection(self, before, sources, error_count):
+        run = self.silver_run("rejected")
+        self.assertEqual(run["error_count"], error_count)
+        self.assertEqual(self.published_state(), before)
+        self.assertEqual(self.query(
+            "SELECT count(*) FROM transform_runs WHERE stage = 'gold' "
+            f"AND (parent_run_id = {run['run_id']} OR pull_date = DATE '{self.next_date}')"
+        ), 0)
+        inputs = self.run_inputs(run["run_id"])
+        self.assertEqual(set(inputs), set(sources))
+        bronze = self.bronze_objects()
+        for source, contents in sources.items():
+            entry = inputs[source]
+            self.assertEqual(entry["pull_date"], self.next_date)
+            self.assertEqual(entry["content_hash"], hashlib.sha256(contents).hexdigest())
+            self.assertEqual(bytes.fromhex(bronze[entry["s3_path"]]), contents)
+        rejects = self.query(
+            "SELECT json_agg(r ORDER BY line_number) FROM rejects AS r "
+            f"WHERE transform_run_id = {run['run_id']}"
+        )
+        self.assertEqual(len(rejects), error_count)
+        for reject in rejects:
+            self.assertTrue(reject["rule"])
+            self.assertTrue(reject["detail"])
+        return inputs, rejects
+
+
+class InvalidExtractEndToEnd(RejectedPullCase):
+    def test_conserve_la_publication_et_reprend_apres_correction(self):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        invalid_lines = ["grade,G9,A9,", "inconnu,X1,A1,Type inconnu"]
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            gouv = sources / "gouv.csv"
+            original = gouv.read_bytes()
+            gouv.write_bytes(original + ("\n".join(invalid_lines) + "\n").encode())
+            ldap = sources / "ldap.csv"
+            ldap.write_bytes(ldap.read_bytes().replace(b"d.demo", b"d.revise"))
+            invalid = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide") as error:
+                self.run_pull(sources, self.next_date)
+
+            inputs, rejects = self.assert_rejection(before, invalid, error_count=2)
+            self.assertIn(f"Run silver {rejects[0]['transform_run_id']} rejeté", str(error.exception))
+            self.assertEqual(
+                [(r["scope"], r["source"], r["ingestion_run_id"], r["line_number"], r["raw_line"])
+                 for r in rejects],
+                [("file", "gouv", inputs["gouv"]["run_id"], number, raw)
+                 for number, raw in zip((6, 7), invalid_lines)],
+            )
+            self.assertEqual([r["rule"] for r in rejects], ["required_value", "unknown_type"])
+
+            corrected = original.replace(b"Grade un", b"Grade corrige")
+            gouv.write_bytes(corrected)
+            self.run_pull(sources, self.next_date)
+            selected = self.run_inputs(self.silver_run("success")["run_id"])
+            self.assertEqual(set(selected), set(inputs))
+            self.assertEqual(selected["si_rh"], inputs["si_rh"])
+            self.assertEqual(selected["ldap"], inputs["ldap"])
+            self.assertEqual(selected["gouv"]["pull_date"], self.next_date)
+            self.assertEqual(selected["gouv"]["content_hash"], hashlib.sha256(corrected).hexdigest())
+            self.assertNotEqual(selected["gouv"]["run_id"], inputs["gouv"]["run_id"])
+            bronze = self.bronze_objects()
+            gouv_revisions = {key: bytes.fromhex(value) for key, value in bronze.items()
+                              if key.startswith(f"gouv/{self.next_date}/")}
+            self.assertEqual(gouv_revisions, {
+                inputs["gouv"]["s3_path"]: invalid["gouv"],
+                selected["gouv"]["s3_path"]: corrected,
+            })
+            self.assertEqual(self.request_grades("cle-factice-grades"), (
+                200, [{**EXPECTED_GRADES[0], "libelle": "Grade corrige"}, EXPECTED_GRADES[1]],
+            ))
+
+
+class MissingExtractEndToEnd(RejectedPullCase):
+    def test_conserve_la_publication_sans_reutiliser_gouv_de_la_veille(self):
+        self.run_pull(SOURCES, PULL_DATE)
+        before = self.published_state()
+        original_bronze = self.bronze_objects()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            (sources / "gouv.csv").unlink()
+            si_rh = sources / "si_rh.csv"
+            si_rh.write_bytes(si_rh.read_bytes().replace(b"RH-U1", b"RH-U2"))
+            available = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
+            with self.assertRaisesRegex(RuntimeError, "Extrait Gouv manquant"):
+                self.run_pull(sources, self.next_date)
+
+        _, rejects = self.assert_rejection(before, available, error_count=1)
+        reject = rejects[0]
+        self.assertEqual(reject["scope"], "missing_source")
+        self.assertEqual(reject["rule"], "missing_source")
+        self.assertEqual(reject["source"], "gouv")
+        self.assertIsNone(reject["ingestion_run_id"])
+        self.assertIsNone(reject["line_number"])
+        self.assertIsNone(reject["raw_line"])
+        bronze = self.bronze_objects()
+        self.assertEqual(
+            {key: value for key, value in bronze.items() if key.startswith("gouv/")},
+            {key: value for key, value in original_bronze.items() if key.startswith("gouv/")},
+        )
 
 
 class BronzeIngestionCase(GradesComposeCase):
