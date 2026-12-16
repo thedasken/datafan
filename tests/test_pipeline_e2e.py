@@ -451,13 +451,15 @@ class RejectedPullCase(GradesComposeCase):
         self.assertEqual(len(runs), 1)
         return runs[0]
 
-    def run_inputs(self, run_id):
-        return self.query(
-            "SELECT json_object_agg(i.source, row_to_json(i)) "
+    def run_inputs(self, run_id, expected_count):
+        entries = self.query(
+            "SELECT coalesce(json_agg(i), '[]'::json) "
             "FROM transform_run_inputs AS t JOIN ingestion_runs AS i "
             "ON i.run_id = t.ingestion_run_id "
             f"WHERE t.transform_run_id = {run_id}"
         )
+        self.assertEqual(len(entries), expected_count)
+        return {entry["source"]: entry for entry in entries}
 
     def assert_rejection(self, before, sources, error_count):
         run = self.silver_run("rejected")
@@ -467,7 +469,7 @@ class RejectedPullCase(GradesComposeCase):
             "SELECT count(*) FROM transform_runs WHERE stage = 'gold' "
             f"AND (parent_run_id = {run['run_id']} OR pull_date = DATE '{self.next_date}')"
         ), 0)
-        inputs = self.run_inputs(run["run_id"])
+        inputs = self.run_inputs(run["run_id"], expected_count=len(sources))
         self.assertEqual(set(inputs), set(sources))
         bronze = self.bronze_objects()
         for source, contents in sources.items():
@@ -515,7 +517,7 @@ class InvalidExtractEndToEnd(RejectedPullCase):
             corrected = original.replace(b"Grade un", b"Grade corrige")
             gouv.write_bytes(corrected)
             self.run_pull(sources, self.next_date)
-            selected = self.run_inputs(self.silver_run("success")["run_id"])
+            selected = self.run_inputs(self.silver_run("success")["run_id"], expected_count=len(inputs))
             self.assertEqual(set(selected), set(inputs))
             self.assertEqual(selected["si_rh"], inputs["si_rh"])
             self.assertEqual(selected["ldap"], inputs["ldap"])
@@ -576,12 +578,19 @@ class IndependentRejectsEndToEnd(RejectedPullCase):
                 b"NID-DEMO-001,d.autre\nNID-DEMO-002,d.autre\nNID-DEMO-003,bad\xff\n"
             ))
             si_rh = sources / "si_rh.csv"
-            si_rh.write_bytes(si_rh.read_bytes() + b"NID-DEMO-002,,,invalide,\nNID-DEMO-003,RH-ABSENT,,,\n")
+            si_rh.write_bytes(si_rh.read_bytes() + (
+                b"NID-DEMO-002,,,invalide,\n"
+                b"NID-DEMO-003,RH-ABSENT,,,\n"
+                b"NID-DEMO-004,RH-G1,RH-U1,2027-01-01,\n"
+                b"NID-DEMO-004,RH-G1,RH-U2,2027-01-01,invalide\n"
+                b"NID-DEMO-005,RH-G1,RH-U1,2027-01-02,2027-01-01\n"
+                b"NID-DEMO-005,RH-G1,RH-U2,2027-01-02,\n"
+            ))
             extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, self.next_date)
 
-        _, rejects = self.assert_rejection(before, extracts, error_count=10)
+        _, rejects = self.assert_rejection(before, extracts, error_count=14)
         self.assertCountEqual(
             [(r["source"], r["line_number"], r["scope"], r["rule"]) for r in rejects],
             [
@@ -595,6 +604,10 @@ class IndependentRejectsEndToEnd(RejectedPullCase):
                 ("si_rh", 3, "file", "required_unite"),
                 ("si_rh", 3, "file", "invalid_date"),
                 ("si_rh", 4, "cross_source", "unmapped_reference"),
+                ("si_rh", 6, "file", "invalid_date"),
+                ("si_rh", 6, "file", "duplicate_affectation_start"),
+                ("si_rh", 7, "file", "invalid_date_range"),
+                ("si_rh", 8, "file", "duplicate_affectation_start"),
             ],
         )
 

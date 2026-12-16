@@ -42,6 +42,19 @@ def harmonize(code, table, mappings, referentiels, row: CsvRow, rejects: list[Re
     return harmonized
 
 
+def parse_affectation_date(value: str, field: str, row: CsvRow, rejects: list[Reject]) -> date | None:
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        detail = "Date d’affectation SI RH invalide"
+    else:
+        if parsed.isoformat() == value:
+            return parsed
+        detail = "Date d’affectation SI RH au format AAAA-MM-JJ attendue"
+    rejects.append(row.reject("invalid_date", f"{detail} à la ligne {row.line_number} ({field})"))
+    return None
+
+
 def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[Reject]):
     personnels = {}
     affectations = []
@@ -64,32 +77,28 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels, rejects: list[R
         else:
             rejects.append(row.reject("required_unite", f"Code unité SI RH manquant à la ligne {line}"))
             code_unite = None
-        try:
-            date_debut = date.fromisoformat(debut)
-            date_fin = date.fromisoformat(fin) if fin else None
-        except ValueError:
-            rejects.append(row.reject("invalid_date", f"Date d’affectation SI RH invalide à la ligne {line}"))
+        date_debut = parse_affectation_date(debut, "date_debut", row, rejects)
+        if date_debut is None:
             continue
-        if date_debut.isoformat() != debut or (date_fin is not None and date_fin.isoformat() != fin):
-            rejects.append(row.reject(
-                "invalid_date", f"Date d’affectation SI RH au format AAAA-MM-JJ attendue à la ligne {line}",
-            ))
+        duplicate_start = False
+        if nid:
+            debut_affectation = (nid, date_debut)
+            duplicate_start = debut_affectation in debuts_affectations
+            if duplicate_start:
+                rejects.append(row.reject(
+                    "duplicate_affectation_start", f"Date de début d’affectation SI RH en double à la ligne {line}",
+                ))
+            debuts_affectations.add(debut_affectation)
+
+        date_fin = parse_affectation_date(fin, "date_fin", row, rejects) if fin else None
+        if fin and date_fin is None:
             continue
         if date_fin is not None and date_fin < date_debut:
             rejects.append(row.reject(
                 "invalid_date_range", f"Fin d’affectation SI RH antérieure au début à la ligne {line}",
             ))
             continue
-        if not nid:
-            continue
-        debut_affectation = (nid, date_debut)
-        if debut_affectation in debuts_affectations:
-            rejects.append(row.reject(
-                "duplicate_affectation_start", f"Date de début d’affectation SI RH en double à la ligne {line}",
-            ))
-            continue
-        debuts_affectations.add(debut_affectation)
-        if code_unite is not None:
+        if nid and not duplicate_start and code_unite is not None:
             affectations.append((nid, code_unite, date_debut, date_fin))
 
     return personnels.values(), affectations
