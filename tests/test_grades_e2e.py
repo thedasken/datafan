@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -5,6 +8,7 @@ from pathlib import Path
 from shutil import copytree
 import subprocess
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -12,7 +16,7 @@ from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ROOT / "examples" / "grades"
+SOURCES = ROOT / "examples" / "extraits"
 PULL_DATE = "2027-01-15"
 EXPECTED_GRADES = [
     {"code": "G1", "abreviation": "A1", "libelle": "Grade un"},
@@ -59,14 +63,16 @@ class GradesComposeCase(unittest.TestCase):
                 "sans-grades": {"key": "cle-factice-sans-grades", "endpoints": []},
             }),
         }
-        cls.addClassCleanup(cls.compose, "down", "-v")
+        cls.addClassCleanup(cls.compose, "down", "-v", "--remove-orphans")
         cls.compose("up", "-d", "--build", "--wait")
         cls.api = f'http://{cls.compose("port", "api", "8000")}'
 
     @classmethod
-    def run_pull(cls, sources, pull_date):
+    def run_pull(cls, sources, pull_date, *, container_name=None, lock_timeout_ms=None):
+        lifecycle_args = ("--name", container_name) if container_name else ("--rm",)
+        postgres_args = ("-e", f"PGOPTIONS=-c lock_timeout={lock_timeout_ms}ms") if lock_timeout_ms else ()
         cls.compose(
-            "run", "--rm", "--no-deps", "-T", "-v", f"{sources}:/sources:ro",
+            "run", *lifecycle_args, *postgres_args, "--no-deps", "-T", "-v", f"{sources}:/sources:ro",
             "api", "python", "-m", "datafan.pipeline", "--date", pull_date,
             "--sources", "/sources",
         )
@@ -95,10 +101,30 @@ class GradesComposeCase(unittest.TestCase):
             "import boto3, json, os; "
             "s3 = boto3.client('s3', region_name='us-east-1', endpoint_url=os.environ['DATAFAN_S3_URL']); "
             "bucket = os.environ['DATAFAN_BRONZE_BUCKET']; "
-            "keys = [obj['Key'] for obj in s3.list_objects_v2(Bucket=bucket)['Contents']]; "
+            "keys = [obj['Key'] for obj in s3.list_objects_v2(Bucket=bucket).get('Contents', [])]; "
             "print(json.dumps({key: s3.get_object(Bucket=bucket, Key=key)['Body'].read().hex() "
             "for key in keys}))",
         ))
+
+    def assert_bronze_ingestion(self, *pull_dates):
+        entries = self.query(
+            "SELECT coalesce(json_agg(i ORDER BY pull_date, source), '[]'::json) "
+            "FROM ingestion_runs AS i"
+        )
+        self.assertEqual(
+            [(entry["pull_date"], entry["source"]) for entry in entries],
+            [(pull_date, source) for pull_date in pull_dates for source in ("gouv", "ldap", "si_rh")],
+        )
+        objects = self.bronze_objects()
+        self.assertEqual(len(objects), 3 * len(pull_dates))
+        self.assertEqual(set(objects), {entry["s3_path"] for entry in entries})
+        for entry in entries:
+            with self.subTest(pull_date=entry["pull_date"], source=entry["source"]):
+                self.assertEqual(entry["status"], "success")
+                contents = bytes.fromhex(objects[entry["s3_path"]])
+                self.assertEqual(contents, (SOURCES / f'{entry["source"]}.csv').read_bytes())
+                self.assertEqual(hashlib.sha256(contents).hexdigest(), entry["content_hash"])
+        return entries
 
 
 class GradesEndToEnd(GradesComposeCase):
@@ -108,19 +134,7 @@ class GradesEndToEnd(GradesComposeCase):
         cls.run_pull(SOURCES, PULL_DATE)
 
     def test_ingestion_conserve_les_trois_extraits_identiques_au_bronze(self):
-        entries = self.query(
-            "SELECT json_agg(i) FROM (SELECT source, pull_date, content_hash, s3_path "
-            "FROM ingestion_runs ORDER BY source) AS i"
-        )
-        self.assertEqual([row["source"] for row in entries], ["gouv", "ldap", "si_rh"])
-        objects = self.bronze_objects()
-        self.assertEqual(set(objects), {row["s3_path"] for row in entries})
-        for row in entries:
-            with self.subTest(source=row["source"]):
-                expected_bytes = (SOURCES / f'{row["source"]}.csv').read_bytes()
-                self.assertEqual(row["pull_date"], PULL_DATE)
-                self.assertEqual(row["content_hash"], hashlib.sha256(expected_bytes).hexdigest())
-                self.assertEqual(bytes.fromhex(objects[row["s3_path"]]), expected_bytes)
+        self.assert_bronze_ingestion(PULL_DATE)
 
     def test_referentiels_identiques_du_silver_jusqua_http(self):
         for name, expected in (("grades", EXPECTED_GRADES), ("unites", EXPECTED_UNITES)):
@@ -282,6 +296,149 @@ class SameDayGradesEndToEnd(GradesComposeCase):
             self.assertEqual(self.query(publication_query), publication_before)
             self.assert_grade_label("Grade un")
             self.restore_original_and_assert(sources, pull_date, original, original_entries)
+
+
+class BronzeIngestionCase(GradesComposeCase):
+    @contextmanager
+    def pause_pull_before_ldap(self, executor, pull_date):
+        # Le fichier source bloque le pull jusqu'à ce que le test fournisse ses octets.
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            ldap = sources / "ldap.csv"
+            contents = ldap.read_bytes()
+            ldap.unlink()
+            os.mkfifo(ldap)
+            pull = executor.submit(self.run_pull, sources, pull_date)
+            deadline = monotonic() + 30
+            while True:
+                try:
+                    writer = os.open(ldap, os.O_WRONLY | os.O_NONBLOCK)
+                    break
+                except OSError as error:
+                    if error.errno != errno.ENXIO:
+                        raise
+                    if pull.done():
+                        pull.result()
+                        self.fail("Le pull s'est terminé sans lire l'extrait LDAP")
+                    if monotonic() >= deadline:
+                        self.fail("Le pull n'a pas ouvert l'extrait LDAP")
+                    sleep(0.1)
+            with os.fdopen(writer, "wb") as stream:
+                try:
+                    yield pull
+                finally:
+                    stream.write(contents)
+
+
+class DatedBronzeIngestionEndToEnd(GradesComposeCase):
+    def test_relance_du_meme_jour_puis_pull_du_lendemain(self):
+        self.run_pull(SOURCES, PULL_DATE)
+        published = self.request_grades("cle-factice-grades")
+        self.assertEqual(published, (200, EXPECTED_GRADES))
+        first_entries = self.assert_bronze_ingestion(PULL_DATE)
+
+        self.run_pull(SOURCES, PULL_DATE)
+        self.assertEqual(self.request_grades("cle-factice-grades"), published)
+        self.assertEqual(self.assert_bronze_ingestion(PULL_DATE), first_entries)
+
+        next_date = "2027-01-16"
+        self.run_pull(SOURCES, next_date)
+        entries = self.assert_bronze_ingestion(PULL_DATE, next_date)
+        self.assertEqual(entries[:3], first_entries)
+        self.assertEqual(
+            {entry["source"]: entry["content_hash"] for entry in entries[3:]},
+            {entry["source"]: entry["content_hash"] for entry in first_entries},
+        )
+        self.assertEqual(self.request_grades("cle-factice-grades"), published)
+
+
+class ConcurrentBronzeIngestionCase(BronzeIngestionCase):
+    def run_concurrent_pulls(self, pull_date, *, second_lock_timeout_ms=None):
+        container_name = f"{self.project}-pull-concurrent"
+        state_command = [
+            "docker", "ps", "--all", "--filter", f"name=^/{container_name}$", "--format", "{{.State}}",
+        ]
+        # Pour provoquer l'échec, laisser le premier pull bloqué jusqu'à la sortie du second.
+        observed_states = ("exited",) if second_lock_timeout_ms else ("running", "exited")
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            with self.pause_pull_before_ldap(executor, pull_date) as first:
+                second = executor.submit(
+                    self.run_pull, SOURCES, pull_date, container_name=container_name,
+                    lock_timeout_ms=second_lock_timeout_ms,
+                )
+                deadline = monotonic() + 30
+                # Le conteneur reste observable même si le second pull se termine entre deux contrôles.
+                while True:
+                    second_finished = second.done()
+                    state = subprocess.check_output(state_command, env=self.env, text=True, timeout=10).strip()
+                    if state in observed_states:
+                        break
+                    if second_finished:
+                        second.result()
+                        self.fail("Le second conteneur n'a pas démarré")
+                    if monotonic() >= deadline:
+                        self.fail("Le second pull n'a pas démarré pendant le premier")
+                    sleep(0.1)
+                self.assertFalse(first.done())
+            failures = []
+            for attempt in (first, second):
+                try:
+                    attempt.result(timeout=60)
+                except RuntimeError as error:
+                    failures.append(error)
+
+        if failures:
+            self.run_pull(SOURCES, pull_date)
+        return failures
+
+
+class ConcurrentBronzeIngestionEndToEnd(ConcurrentBronzeIngestionCase):
+    def test_deux_pulls_concurrents_partagent_les_memes_ingestions(self):
+        pull_date = "2027-01-17"
+        self.run_concurrent_pulls(pull_date)
+        self.assert_bronze_ingestion(pull_date)
+        self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED_GRADES))
+
+
+class FailedConcurrentBronzeIngestionEndToEnd(ConcurrentBronzeIngestionCase):
+    def test_relance_apres_un_echec_concurrent_deja_termine(self):
+        pull_date = "2027-01-19"
+        failures = self.run_concurrent_pulls(pull_date, second_lock_timeout_ms=250)
+
+        self.assertEqual(len(failures), 1)
+        self.assertRegex(str(failures[0]), r"psycopg\.errors\.LockNotAvailable: .*lock timeout")
+        self.assertEqual(self.query(
+            "SELECT count(*) FROM transform_runs "
+            f"WHERE pull_date = DATE '{pull_date}' AND stage = 'gold' AND status = 'success'"
+        ), 2)  # Une publication pour le premier pull et une pour la relance.
+        self.assert_bronze_ingestion(pull_date)
+        self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED_GRADES))
+
+
+class InterruptedBronzeIngestionEndToEnd(BronzeIngestionCase):
+    def test_relance_apres_une_coupure_postgresql_pendant_le_pull(self):
+        pull_date = "2027-01-18"
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with self.pause_pull_before_ldap(executor, pull_date) as pull:
+                self.compose("stop", "db")
+            with self.assertRaises(RuntimeError):
+                pull.result(timeout=60)
+
+        self.compose("up", "-d", "--wait", "db")
+        entries = self.query("SELECT coalesce(json_agg(i), '[]'::json) FROM ingestion_runs AS i")
+        objects = self.bronze_objects()
+        for entry in entries:
+            self.assertIn(entry["s3_path"], objects)
+            self.assertNotEqual(entry["status"], "failed")
+        self.assertEqual(self.query("SELECT count(*) FROM transform_runs WHERE status = 'failed'"), 0)
+
+        self.run_pull(SOURCES, pull_date)
+        recovered = self.assert_bronze_ingestion(pull_date)
+        for entry in entries:
+            self.assertIn(entry, recovered)
+        recovered_objects = self.bronze_objects()
+        self.assertEqual({key: recovered_objects[key] for key in objects}, objects)
+        self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED_GRADES))
 
 
 if __name__ == "__main__":
