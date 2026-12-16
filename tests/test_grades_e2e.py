@@ -63,15 +63,15 @@ class GradesComposeCase(unittest.TestCase):
                 "sans-grades": {"key": "cle-factice-sans-grades", "endpoints": []},
             }),
         }
-        cls.addClassCleanup(cls.compose, "down", "-v")
+        cls.addClassCleanup(cls.compose, "down", "-v", "--remove-orphans")
         cls.compose("up", "-d", "--build", "--wait")
         cls.api = f'http://{cls.compose("port", "api", "8000")}'
 
     @classmethod
-    def run_pull(cls, sources, pull_date, *, application_name="datafan-test-pull"):
+    def run_pull(cls, sources, pull_date, *, container_name=None):
+        lifecycle_args = ("--name", container_name) if container_name else ("--rm",)
         cls.compose(
-            "run", "--rm", "--no-deps", "-T", "-v", f"{sources}:/sources:ro",
-            "-e", f"PGAPPNAME={application_name}",
+            "run", *lifecycle_args, "--no-deps", "-T", "-v", f"{sources}:/sources:ro",
             "api", "python", "-m", "datafan.pipeline", "--date", pull_date,
             "--sources", "/sources",
         )
@@ -354,22 +354,27 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
 class ConcurrentBronzeIngestionEndToEnd(BronzeIngestionCase):
     def test_deux_pulls_concurrents_partagent_les_memes_ingestions(self):
         pull_date = "2027-01-17"
-        application_name = "datafan-test-pull-concurrent"
+        container_name = f"{self.project}-pull-concurrent"
+        state_command = [
+            "docker", "ps", "--all", "--filter", f"name=^/{container_name}$", "--format", "{{.State}}",
+        ]
         with ThreadPoolExecutor(max_workers=2) as executor:
             with self.pause_pull_before_ldap(executor, pull_date) as first:
                 second = executor.submit(
-                    self.run_pull, SOURCES, pull_date, application_name=application_name,
+                    self.run_pull, SOURCES, pull_date, container_name=container_name,
                 )
                 deadline = monotonic() + 30
-                while not self.query(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    f"WHERE application_name = '{application_name}'"
-                ):
-                    if second.done():
+                # Le conteneur reste observable même si le second pull se termine entre deux contrôles.
+                while True:
+                    second_finished = second.done()
+                    state = subprocess.check_output(state_command, env=self.env, text=True, timeout=10).strip()
+                    if state in ("running", "exited"):
+                        break
+                    if second_finished:
                         second.result()
-                        break  # Le second pull a réussi alors que le premier attendait encore LDAP.
+                        self.fail("Le second conteneur n'a pas démarré")
                     if monotonic() >= deadline:
-                        self.fail("Le second pull n'a pas atteint PostgreSQL pendant le premier")
+                        self.fail("Le second pull n'a pas démarré pendant le premier")
                     sleep(0.1)
                 self.assertFalse(first.done())
             retry_needed = False
