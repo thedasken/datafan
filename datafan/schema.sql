@@ -41,6 +41,18 @@ CREATE TABLE IF NOT EXISTS gold.grades (
     libelle text NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS silver.unites (
+    code text PRIMARY KEY,
+    abreviation text NOT NULL,
+    libelle text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gold.unites (
+    code text PRIMARY KEY,
+    abreviation text NOT NULL,
+    libelle text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS exploit (
     table_name text PRIMARY KEY,
     last_updated_at timestamptz NOT NULL,

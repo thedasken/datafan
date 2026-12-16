@@ -19,6 +19,11 @@ EXPECTED = [
     {"code": "G2", "abreviation": "A2", "libelle": "Grade deux"},
 ]
 
+EXPECTED_UNITS = [
+    {"code": "U1", "abreviation": "A1", "libelle": "Unité un"},
+    {"code": "U2", "abreviation": "A2", "libelle": "Unité deux"},
+]
+
 
 class GradesComposeCase(unittest.TestCase):
     @classmethod
@@ -44,6 +49,7 @@ class GradesComposeCase(unittest.TestCase):
             "DATAFAN_API_PORT": "0",
             "DATAFAN_API_ROLES": json.dumps({
                 "grades": {"key": "cle-factice-grades", "endpoints": ["/grades"]},
+                "unites": {"key": "cle-factice-unites", "endpoints": ["/unites"]},
                 "sans-grades": {"key": "cle-factice-sans-grades", "endpoints": []},
             }),
         }
@@ -60,9 +66,12 @@ class GradesComposeCase(unittest.TestCase):
         )
 
     def request_grades(self, key=None):
+        return self.request_referentiel("/grades", key)
+
+    def request_referentiel(self, endpoint, key):
         headers = {"X-API-Key": key} if key is not None else {}
         try:
-            response = urlopen(Request(f"{self.api}/grades", headers=headers), timeout=10)
+            response = urlopen(Request(f"{self.api}{endpoint}", headers=headers), timeout=10)
         except HTTPError as error:
             response = error
         with response:
@@ -116,6 +125,28 @@ class GradesEndToEnd(GradesComposeCase):
                 )
         self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED))
 
+    def test_unites_identiques_du_silver_jusqua_http(self):
+        for table in ("silver.unites", "gold.unites"):
+            with self.subTest(table=table):
+                self.assertEqual(
+                    self.query(f"SELECT json_agg(u ORDER BY code) FROM {table} AS u"),
+                    EXPECTED_UNITS,
+                )
+        self.assertEqual(
+            self.request_referentiel("/unites", "cle-factice-unites"),
+            (200, EXPECTED_UNITS),
+        )
+
+    def test_acces_aux_unites_refuse_au_role_grades(self):
+        key = "cle-factice-grades"
+        self.assertEqual(self.request_grades(key), (200, EXPECTED))
+        status, body = self.request_referentiel("/unites", key)
+        self.assertEqual(status, 403)
+        self.assertEqual(set(body), {"detail"})
+        for unite in EXPECTED_UNITS:
+            self.assertNotIn(unite["code"], body["detail"])
+            self.assertNotIn(unite["libelle"], body["detail"])
+
     def test_acces_aux_grades_selon_le_role_applicatif(self):
         cases = [
             (None, 401),
@@ -143,12 +174,14 @@ class GradesEndToEnd(GradesComposeCase):
         silver, gold = runs
         self.assertIsNone(silver["parent_run_id"])
         self.assertEqual(gold["parent_run_id"], silver["run_id"])
-        freshness = self.query("SELECT json_agg(e) FROM exploit AS e")
-        self.assertEqual(len(freshness), 1)
-        self.assertEqual(freshness[0]["table_name"], "grades")
-        self.assertEqual(freshness[0]["run_id"], gold["run_id"])
-        self.assertTrue(freshness[0]["last_updated_at"])
-        self.assertRegex(freshness[0]["content_hash"], r"^[0-9a-f]{64}$")
+        freshness = self.query("SELECT json_agg(e ORDER BY table_name) FROM exploit AS e")
+        self.assertEqual([entry["table_name"] for entry in freshness], ["grades", "unites"])
+        for entry in freshness:
+            with self.subTest(table=entry["table_name"]):
+                self.assertEqual(entry["run_id"], gold["run_id"])
+                self.assertTrue(entry["last_updated_at"])
+                self.assertRegex(entry["content_hash"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(freshness[0]["content_hash"], freshness[1]["content_hash"])
         self.assertEqual(self.query(
             "SELECT json_agg(i.source ORDER BY i.source) FROM transform_run_inputs t "
             "JOIN ingestion_runs i ON i.run_id = t.ingestion_run_id "

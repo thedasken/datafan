@@ -10,7 +10,7 @@ DATA FAN est une plateforme souveraine qui centralise et harmonise les référen
 
 ## Développement local
 
-L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. La première tranche publie le référentiel des grades à partir de trois extraits simulés.
+L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l’API FastAPI. Le pipeline publie les référentiels des grades et des unités à partir de trois extraits simulés.
 
 1. Installer Docker avec Compose, `just` et OpenSSL. Python 3.14 permet de lancer les tests d’intégration depuis l’hôte.
 2. Lancer `just generate-secrets`. Reporter les trois valeurs affichées dans un fichier local `.env` à la racine.
@@ -27,19 +27,20 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
    Garder le fichier `.env` en local, hors du suivi Git. Pour la démonstration locale, ajouter les rôles fictifs suivants dans le même fichier.
 
    ```dotenv
-   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"sans-grades":{"key":"cle-factice-sans-grades","endpoints":[]}}'
+   DATAFAN_API_ROLES='{"grades":{"key":"cle-factice-grades","endpoints":["/grades"]},"unites":{"key":"cle-factice-unites","endpoints":["/unites"]}}'
    ```
 
 3. Lancer `docker compose config -q` pour valider la configuration, puis `docker compose up -d --build --wait` pour démarrer les services. Vérifier leur état avec `just ps`.
-4. Lancer le pull et consulter les grades publiés.
+4. Lancer le pull et consulter les référentiels publiés.
 
    ```sh
    docker compose run --rm --no-deps -T -v "$PWD/examples/grades:/sources:ro" api \
      python -m datafan.pipeline --date 2027-01-15 --sources /sources
    curl -fsS -H 'X-API-Key: cle-factice-grades' http://127.0.0.1:8000/grades
+   curl -fsS -H 'X-API-Key: cle-factice-unites' http://127.0.0.1:8000/unites
    ```
 
-   La réponse contient les deux grades fictifs `G1` et `G2`. Les [exemples CSV](examples/grades) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. La tranche charge les lignes de type `grade` dans le silver puis dans le gold. Les trois extraits complets sont conservés dans le bronze.
+   Les réponses contiennent les grades fictifs `G1` et `G2` et les unités fictives `U1` et `U2`. Les [exemples CSV](examples/grades) décrivent le format de démonstration. Gouv fournit les colonnes `type`, `code`, `abreviation` et `libelle`. Le pipeline charge les lignes de type `grade` et `unite` dans le silver, puis publie les deux référentiels dans le même run gold. Les trois extraits complets sont conservés dans le bronze.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 

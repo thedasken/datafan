@@ -11,11 +11,13 @@ from typing import NamedTuple
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from psycopg import sql
 
-from datafan.db import connect
+from datafan.db import SELECT_GOLD_REFERENTIEL, connect
 
 
 SOURCES = ("gouv", "si_rh", "ldap")
+GOUV_REFERENTIELS = {"grade": "grades", "unite": "unites"}
 GOUV_IDENTITY_VERSION = "gouv-identity-v1"
 # Serialize publication across the separate silver and gold transactions.
 PIPELINE_LOCK = 0x4441544146414E
@@ -67,35 +69,40 @@ def ingest(conn, s3, bucket, pull_date, sources_dir) -> dict[str, IngestionInput
     return inputs
 
 
-def read_grades(contents):
+def read_referentiels(contents: bytes) -> dict[str, dict[str, tuple[str, str, str]]]:
     reader = csv.DictReader(io.StringIO(contents.decode("utf-8-sig"), newline=""), strict=True)
     if reader.fieldnames != ["type", "code", "abreviation", "libelle"]:
         raise ValueError("En-tête Gouv attendu : type,code,abreviation,libelle")
 
-    grades = {}
+    referentiels = {table: {} for table in GOUV_REFERENTIELS.values()}
     for row in reader:
-        fields = (row["code"], row["abreviation"], row["libelle"])
-        if None in row or not all(fields) or row["type"] not in ("grade", "unite"):
+        row_type = row["type"]
+        code, abreviation, libelle = row["code"], row["abreviation"], row["libelle"]
+        if (
+            None in row or not code or not abreviation or not libelle
+            or row_type not in GOUV_REFERENTIELS
+        ):
             raise ValueError(f"Ligne Gouv invalide : {reader.line_num}")
-        if row["type"] == "grade":
-            code, _, _ = fields
-            if code in grades:
-                raise ValueError(f"Code de grade Gouv en double à la ligne {reader.line_num}")
-            grades[code] = fields
-    return grades.values()
+        referentiel = referentiels[GOUV_REFERENTIELS[row_type]]
+        if code in referentiel:
+            raise ValueError(f"Code de {row_type} Gouv en double à la ligne {reader.line_num}")
+        referentiel[code] = (code, abreviation, libelle)
+    return referentiels
 
 
 def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput]):
     gouv_key = inputs["gouv"].s3_path
     with s3.get_object(Bucket=bucket, Key=gouv_key)["Body"] as contents:
-        grades = read_grades(contents.read())
+        referentiels = read_referentiels(contents.read())
 
     with conn.transaction(), conn.cursor() as cursor:
-        cursor.execute("DELETE FROM silver.grades")
-        cursor.executemany(
-            "INSERT INTO silver.grades (code, abreviation, libelle) VALUES (%s, %s, %s)",
-            grades,
-        )
+        for table_name, rows in referentiels.items():
+            table = sql.Identifier("silver", table_name)
+            cursor.execute(sql.SQL("DELETE FROM {}").format(table))
+            cursor.executemany(
+                sql.SQL("INSERT INTO {} (code, abreviation, libelle) VALUES (%s, %s, %s)").format(table),
+                rows.values(),
+            )
         cursor.execute(
             """INSERT INTO transform_runs (stage, pull_date, mapping_version, status)
                VALUES ('silver', %s, %s, 'success') RETURNING run_id""",
@@ -111,31 +118,34 @@ def rebuild_silver(conn, s3, bucket, pull_date, inputs: dict[str, IngestionInput
 
 def rebuild_gold(conn, pull_date, silver_run_id):
     with conn.transaction():
-        conn.execute("DELETE FROM gold.grades")
-        conn.execute(
-            """INSERT INTO gold.grades (code, abreviation, libelle)
-               SELECT code, abreviation, libelle FROM silver.grades"""
-        )
-        grades = conn.execute(
-            'SELECT code, abreviation, libelle FROM gold.grades ORDER BY code COLLATE "C"'
-        ).fetchall()
-        content_hash = hashlib.sha256(
-            json.dumps(grades, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
         run_id = conn.execute(
             """INSERT INTO transform_runs (stage, pull_date, parent_run_id, status)
                VALUES ('gold', %s, %s, 'success') RETURNING run_id""",
             (pull_date, silver_run_id),
         ).fetchone()[0]
-        conn.execute(
-            """INSERT INTO exploit (table_name, last_updated_at, content_hash, run_id)
-               VALUES ('grades', clock_timestamp(), %s, %s)
-               ON CONFLICT (table_name) DO UPDATE SET
-                   last_updated_at = EXCLUDED.last_updated_at,
-                   content_hash = EXCLUDED.content_hash,
-                   run_id = EXCLUDED.run_id""",
-            (content_hash, run_id),
-        )
+        for table_name in GOUV_REFERENTIELS.values():
+            gold = sql.Identifier("gold", table_name)
+            silver = sql.Identifier("silver", table_name)
+            conn.execute(sql.SQL("DELETE FROM {}").format(gold))
+            conn.execute(
+                sql.SQL(
+                    """INSERT INTO {} (code, abreviation, libelle)
+                       SELECT code, abreviation, libelle FROM {}"""
+                ).format(gold, silver)
+            )
+            rows = conn.execute(SELECT_GOLD_REFERENTIEL.format(gold)).fetchall()
+            content_hash = hashlib.sha256(
+                json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            conn.execute(
+                """INSERT INTO exploit (table_name, last_updated_at, content_hash, run_id)
+                   VALUES (%s, clock_timestamp(), %s, %s)
+                   ON CONFLICT (table_name) DO UPDATE SET
+                       last_updated_at = EXCLUDED.last_updated_at,
+                       content_hash = EXCLUDED.content_hash,
+                       run_id = EXCLUDED.run_id""",
+                (table_name, content_hash, run_id),
+            )
 
 
 def run_pull(pull_date, sources_dir):
@@ -154,7 +164,7 @@ def run_pull(pull_date, sources_dir):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Exécuter le pull et publier les grades.")
+    parser = argparse.ArgumentParser(description="Exécuter le pull et publier les grades et les unités.")
     parser.add_argument("--date", type=date.fromisoformat, required=True, help="Date du pull (AAAA-MM-JJ)")
     parser.add_argument("--sources", type=Path, required=True, help="Répertoire des trois extraits CSV")
     args = parser.parse_args()
