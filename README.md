@@ -67,6 +67,8 @@ Si un extrait du pull manque ou contient des erreurs, la commande se termine en 
 
 Si un guillemet non fermé dans Gouv absorbe une ligne CSV complète du même type (`grade` ou `unite`), la présence du code de cette ligne est incertaine. Pour une ligne d’un autre type, cette règle s’applique uniquement si un guillemet sur cette ligne interrompt la lecture par une erreur de syntaxe CSV. Le rapport signale l’erreur CSV et continue de signaler les codes dont l’absence est établie dans les deux référentiels.
 
+Par exemple, dans un libellé de grade ouvert jusqu’à la fin du fichier, le texte `unite,U1,A1,Unite un` laisse le code U1 absent. Si la ligne est `unite,U1,A1,"Unite un, section A"` et que son guillemet déclenche l’erreur de lecture, la présence de U1 est incertaine. Dans les deux cas, une affectation vers U2 reste rejetée si U2 est absent.
+
 Dans `just psql`, remplacer `42` par le numéro affiché pour consulter le rapport.
 
 ```sql
@@ -79,7 +81,7 @@ ORDER BY reject_id;
 
 ### Tests
 
-Pour une correction de validation, lancer `just test-validation`. Ces tests vérifient les diagnostics du SI RH et de LDAP sans démarrer Compose.
+Pour une correction de validation, lancer `just test-validation`. Ces tests vérifient les diagnostics du SI RH et de LDAP ainsi que les rejets SI RH liés aux références Gouv, sans démarrer Compose.
 
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
 
@@ -87,7 +89,7 @@ Les tests de bout en bout utilisent des projets Compose temporaires avec leurs p
 python3 -m unittest tests.test_pipeline_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
 ```
 
-Garder les tests ciblés pendant les corrections de revue, puis lancer la suite de bout en bout sur la révision finale. Sur chaque pull request, la CI lance `just test-validation` avant `just test-e2e`.
+Garder les tests ciblés pendant les corrections de revue, puis lancer la suite de bout en bout sur la révision finale. Sur chaque pull request, la CI lance `just test-validation` avant `just test-e2e`. La suite exécute deux classes Compose en parallèle. Utiliser `just test-e2e 1` pour une exécution séquentielle.
 
 ```sh
 just test-e2e

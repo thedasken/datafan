@@ -14,6 +14,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from tests.gouv_rejection_cases import (
+    INVALID_GOUV_TYPE, MISSING_UNIT_ASSIGNMENT, MISSING_UNIT_DETAIL, SWALLOWED_GRADE,
+    SWALLOWED_QUOTED_UNIT, SWALLOWED_UNIT_AFTER_LABEL_TEXT, UNIT_IN_GRADE_LABEL,
+    missing_unit_extracts,
+)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "examples" / "extraits"
@@ -603,20 +609,13 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
             gouv = sources / "gouv.csv"
-            rows = [row for row in gouv.read_bytes().splitlines(keepends=True) if not row.startswith(b"unite,U2,")]
-            if swallowed_unit:
-                rows = [row for row in rows if not row.startswith(b"unite,U1,")]
-            if invalid_row is not None:
-                if replaces_grade:
-                    rows = [row for row in rows if not row.startswith(b"grade,G1,")]
-                rows.append(invalid_row[0] + b"\n")
-            gouv.write_bytes(b"".join(rows))
             si_rh = sources / "si_rh.csv"
-            affectation = b"NID-DEMO-001,RH-G1,RH-U2,2027-01-01,"
-            si_rh_rows = [si_rh.read_bytes().splitlines()[0], affectation]
-            if swallowed_unit:
-                si_rh_rows.append(b"NID-DEMO-001,RH-G1,RH-U1,2027-01-02,")
-            si_rh.write_bytes(b"\n".join(si_rh_rows) + b"\n")
+            gouv_contents, si_rh_contents, gouv_line = missing_unit_extracts(
+                gouv.read_bytes(), si_rh.read_bytes(), invalid_row=invalid_row,
+                replaces_grade=replaces_grade, swallowed_unit=swallowed_unit,
+            )
+            gouv.write_bytes(gouv_contents)
+            si_rh.write_bytes(si_rh_contents)
             extracts = {path.stem: path.read_bytes() for path in sources.glob("*.csv")}
             with self.assertRaisesRegex(RuntimeError, r"Run silver \d+ rejeté"):
                 self.run_pull(sources, self.next_date)
@@ -627,17 +626,18 @@ class MissingMappedUnitRejectCase(RejectedPullCase):
         self.assertEqual(len(cross_source), 1)
         reject = cross_source[0]
         self.assertEqual(
-            (reject["source"], reject["ingestion_run_id"], reject["line_number"], reject["raw_line"]),
-            ("si_rh", inputs["si_rh"]["run_id"], 2, affectation.decode()),
+            (reject["source"], reject["ingestion_run_id"], reject["line_number"],
+             reject["raw_line"], reject["rule"], reject["detail"]),
+            ("si_rh", inputs["si_rh"]["run_id"], 2, MISSING_UNIT_ASSIGNMENT.decode(),
+             "unmapped_reference", MISSING_UNIT_DETAIL),
         )
-        self.assertIn("'U2'", reject["detail"])
         if invalid_row is not None:
             raw, rule = invalid_row
             (reject,) = [reject for reject in rejects if reject["scope"] == "file"]
             self.assertEqual(
                 (reject["source"], reject["ingestion_run_id"], reject["line_number"],
                  reject["raw_line"], reject["rule"]),
-                ("gouv", inputs["gouv"]["run_id"], len(rows), raw.decode(), rule),
+                ("gouv", inputs["gouv"]["run_id"], gouv_line, raw.decode(), rule),
             )
 
 
@@ -664,31 +664,23 @@ class MissingMappedUnitWithInvalidGradeEndToEnd(MissingMappedUnitRejectCase):
 
     def test_signale_l_unite_absente_si_son_code_figure_sur_une_ligne_de_type_invalide(self):
         self.next_date = "2027-01-21"
-        self.assert_missing_mapped_unit(
-            invalid_row=(b"grdae,U2,A2,Grade U2", "unknown_type"), replaces_grade=False,
-        )
+        self.assert_missing_mapped_unit(invalid_row=INVALID_GOUV_TYPE, replaces_grade=False)
 
     def test_signale_l_unite_absente_sans_conclure_a_l_absence_de_l_unite_absorbee(self):
         self.next_date = "2027-01-23"
-        self.assert_missing_mapped_unit(
-            invalid_row=(
-                b'grade,G1,A1,"Grade\nunite,U2,A2,Unite deux\nunite,U1,A1,"Unite un, section A"',
-                "invalid_csv",
-            ),
-            swallowed_unit=True,
-        )
+        self.assert_missing_mapped_unit(invalid_row=SWALLOWED_QUOTED_UNIT, swallowed_unit=True)
+
+    def test_signale_l_unite_du_libelle_avant_l_unite_absorbee(self):
+        self.next_date = "2027-01-24"
+        self.assert_missing_mapped_unit(invalid_row=SWALLOWED_UNIT_AFTER_LABEL_TEXT, swallowed_unit=True)
 
     def test_signale_l_unite_absente_si_son_code_figure_dans_un_libelle_multiligne(self):
         self.next_date = "2027-01-20"
-        self.assert_missing_mapped_unit(
-            invalid_row=(b'grade,G1,A1,"Grade\nunite,U2,A2,Unite deux', "invalid_csv"),
-        )
+        self.assert_missing_mapped_unit(invalid_row=UNIT_IN_GRADE_LABEL)
 
     def test_signale_l_unite_absente_sans_conclure_a_l_absence_du_grade_apres_un_guillemet_ouvert(self):
         self.next_date = "2027-01-22"
-        self.assert_missing_mapped_unit(
-            invalid_row=(b'grade,G9,A9,"Grade neuf\ngrade,G1,A1,Grade un', "invalid_csv"),
-        )
+        self.assert_missing_mapped_unit(invalid_row=SWALLOWED_GRADE)
 
 
 class IndependentRejectsEndToEnd(RejectedPullCase):

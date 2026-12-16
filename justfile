@@ -10,8 +10,8 @@ up:
 test-validation:
     python3 -m unittest tests.test_validation -v
 
-test-e2e:
-    python3 -m unittest discover -s tests -p 'test_*_e2e.py' -v
+test-e2e jobs="2":
+    python3 -m tests.run_e2e --jobs {{quote(jobs)}}
 
 down:
     docker compose down

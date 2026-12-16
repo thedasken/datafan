@@ -1,7 +1,60 @@
+import json
+from pathlib import Path
 import unittest
 
+from datafan.gouv import read_referentiels
 from datafan.personnels import read_ldap, read_si_rh
 from datafan.validation import Reject
+from tests.gouv_rejection_cases import (
+    INVALID_GOUV_TYPE, MISSING_UNIT_ASSIGNMENT, MISSING_UNIT_DETAIL, SWALLOWED_GRADE,
+    SWALLOWED_QUOTED_UNIT, SWALLOWED_UNIT_AFTER_LABEL_TEXT, UNIT_IN_GRADE_LABEL, UNQUOTED_UNIT_CONTINUATION,
+    missing_unit_extracts,
+)
+
+
+class GouvReferenceValidation(unittest.TestCase):
+    def test_signale_exactement_les_rejets_gouv_et_si_rh(self):
+        root = Path(__file__).resolve().parents[1]
+        sources = root / "examples" / "extraits"
+        gouv = (sources / "gouv.csv").read_bytes()
+        si_rh = (sources / "si_rh.csv").read_bytes()
+        mappings = json.loads((root / "datafan" / "mappings.json").read_text())
+        unterminated = "unexpected end of data"
+        quote_error = "',' expected after '\"'"
+        missing_u1 = Reject(
+            "si_rh", "unmapped_reference",
+            "Code SI RH 'RH-U1' harmonisé en 'U1', absent de Gouv dans unites, ligne 3",
+            "cross_source", 3, "NID-DEMO-001,RH-G1,RH-U1,2027-01-02,",
+        )
+        cases = (
+            ("texte dans le libellé", UNIT_IN_GRADE_LABEL, True, False, 4, unterminated, []),
+            ("type invalide", INVALID_GOUV_TYPE, False, False, 5, None, []),
+            ("grade absorbé", SWALLOWED_GRADE, True, False, 4, unterminated, []),
+            ("unité sans guillemets dans le libellé", UNQUOTED_UNIT_CONTINUATION,
+             True, True, 3, unterminated, [missing_u1]),
+            ("unité entre guillemets absorbée", SWALLOWED_QUOTED_UNIT, True, True, 3, quote_error, []),
+            ("texte avant l’unité absorbée", SWALLOWED_UNIT_AFTER_LABEL_TEXT, True, True, 3, quote_error, []),
+        )
+        for name, invalid_row, replaces_grade, swallowed_unit, line, csv_error, extra_rejects in cases:
+            with self.subTest(cas=name):
+                gouv_contents, si_rh_contents, _ = missing_unit_extracts(
+                    gouv, si_rh, invalid_row=invalid_row,
+                    replaces_grade=replaces_grade, swallowed_unit=swallowed_unit,
+                )
+                rejects: list[Reject] = []
+                _, codes_gouv = read_referentiels(gouv_contents, rejects)
+                read_si_rh(si_rh_contents, {}, mappings, codes_gouv, rejects)
+                raw, rule = invalid_row
+                detail = (
+                    f"Syntaxe CSV Gouv invalide à la ligne {line} : {csv_error}" if csv_error
+                    else f"Ligne Gouv invalide à la ligne {line} : type attendu grade ou unite"
+                )
+                self.assertEqual(rejects, [
+                    Reject("gouv", rule, detail, "file", line, raw.decode()),
+                    Reject("si_rh", "unmapped_reference", MISSING_UNIT_DETAIL,
+                           "cross_source", 2, MISSING_UNIT_ASSIGNMENT.decode()),
+                    *extra_rejects,
+                ])
 
 
 class AffectationsValidation(unittest.TestCase):
