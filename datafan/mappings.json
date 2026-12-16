@@ -1,0 +1,14 @@
+{
+    "version": "gouv-si-rh-v1",
+    "grades": {
+        "G1": "G1",
+        "G2": "G2",
+        "RH-G1": "G1"
+    },
+    "unites": {
+        "U1": "U1",
+        "U2": "U2",
+        "RH-U1": "U1",
+        "RH-U2": "U2"
+    }
+}
