@@ -322,6 +322,18 @@ class PersonnelsEndToEnd(GradesComposeCase):
                 "WHERE e.table_name = 'personnels'"
             ), ["gold", "success", 0, PULL_DATE, True])
 
+            si_rh.write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n"
+                "NID-FICTIF-1,RH-G1,RH-U1,2027-01-01,2027-01-16\n"
+                "NID-FICTIF-1,RH-G1,RH-U2,2027-01-16,2027-01-16\n",
+                encoding="utf-8",
+            )
+            # Les deux affectations sont en cours le 16. Celle débutée le 16 prime.
+            self.run_pull(sources, "2027-01-16")
+            self.assertEqual(self.request_snapshot("/personnels", key), (
+                200, [{"uid": "f.demo", "code_grade": "G1", "code_unite": "U2"}],
+            ))
+
             self.run_pull(sources, "2027-01-17")
             self.assertEqual(self.request_snapshot("/personnels", key), (
                 200, [{"uid": "f.demo", "code_grade": "G1", "code_unite": None}],
