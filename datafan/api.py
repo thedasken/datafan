@@ -35,10 +35,16 @@ def health():
     return {"status": "ok"}
 
 
-def list_referentiel(table_name: str, unavailable_detail: str):
+def list_referentiel(table_name: str, unavailable_detail: str, *, require_publication: bool = False):
     try:
         with connect() as conn, conn.cursor(row_factory=dict_row) as cursor:
-            cursor.execute("SET TRANSACTION READ ONLY")
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            if require_publication:
+                publication = cursor.execute(
+                    "SELECT 1 FROM exploit WHERE table_name = %s", (table_name,)
+                ).fetchone()
+                if publication is None:
+                    raise HTTPException(status_code=503, detail=unavailable_detail)
             return cursor.execute(
                 SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", table_name))
             ).fetchall()
@@ -53,4 +59,6 @@ def list_grades():
 
 @app.get("/unites", dependencies=[Depends(require_role("/unites", "Accès aux unités interdit"))])
 def list_unites():
-    return list_referentiel("unites", "Référentiel des unités indisponible")
+    return list_referentiel(
+        "unites", "Référentiel des unités indisponible", require_publication=True
+    )

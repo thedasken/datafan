@@ -24,6 +24,12 @@ EXPECTED_UNITES = [
     {"code": "U2", "abreviation": "A2", "libelle": "Unité deux"},
 ]
 
+# SHA-256 des triplets des fixtures, ordonnés par code et encodés en JSON UTF-8 compact.
+EXPECTED_GOLD_HASHES = {
+    "grades": "33448a2d8b955eb7f0936f7813e75486c27db409255959c975bcb4d607d0c56a",
+    "unites": "de0ce743ffed536435a0ca94405b69da81ba1614b9fe3981c912ff538603a8f9",
+}
+
 
 class GradesComposeCase(unittest.TestCase):
     @classmethod
@@ -136,6 +142,7 @@ class GradesEndToEnd(GradesComposeCase):
         status, body = self.request_referentiel("/unites", key)
         self.assertEqual(status, 403)
         self.assertEqual(set(body), {"detail"})
+        self.assertIsInstance(body["detail"], str)
         for unite in EXPECTED_UNITES:
             for value in unite.values():
                 self.assertNotIn(value, body["detail"])
@@ -174,13 +181,35 @@ class GradesEndToEnd(GradesComposeCase):
             with self.subTest(table=entry["table_name"]):
                 self.assertEqual(entry["run_id"], gold["run_id"])
                 self.assertTrue(entry["last_updated_at"])
-                self.assertRegex(entry["content_hash"], r"^[0-9a-f]{64}$")
-        self.assertNotEqual(freshness[0]["content_hash"], freshness[1]["content_hash"])
+                self.assertEqual(entry["content_hash"], EXPECTED_GOLD_HASHES[entry["table_name"]])
         self.assertEqual(self.query(
             "SELECT json_agg(i.source ORDER BY i.source) FROM transform_run_inputs t "
             "JOIN ingestion_runs i ON i.run_id = t.ingestion_run_id "
             f"WHERE t.transform_run_id = {silver['run_id']}"
         ), ["gouv", "ldap", "si_rh"])
+
+
+class FirstUnitsPublicationEndToEnd(GradesComposeCase):
+    def test_unites_indisponibles_jusqua_la_premiere_publication(self):
+        key = "cle-factice-unites"
+        self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            gouv = sources / "gouv.csv"
+            original = gouv.read_text(encoding="utf-8")
+            gouv.write_text(original.replace("Unité un", ""), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
+                self.run_pull(sources, PULL_DATE)
+            self.assertEqual(self.request_referentiel("/unites", key)[0], 503)
+
+            grades_only = "".join(
+                line for line in original.splitlines(keepends=True)
+                if not line.startswith("unite,")
+            )
+            gouv.write_text(grades_only, encoding="utf-8")
+            self.run_pull(sources, PULL_DATE)
+            self.assertEqual(self.request_referentiel("/unites", key), (200, []))
 
 
 class SameDayGradesEndToEnd(GradesComposeCase):
