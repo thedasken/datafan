@@ -259,6 +259,16 @@ class PersonnelsEndToEnd(GradesComposeCase):
                 self.run_pull(sources, PULL_DATE)
             self.assertEqual(self.request_snapshot("/personnels", key)[0], 503)
 
+            si_rh.write_text(
+                "nid,code_grade,code_unite,date_debut,date_fin\n"
+                "NID-FICTIF-1,RH-G1,RH-U1,2027-01-15,\n"
+                "NID-FICTIF-1,RH-G1,RH-U2,2027-01-15,\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "SI RH en double à la ligne 3") as error:
+                self.run_pull(sources, PULL_DATE)
+            self.assertNotIn("NID-FICTIF-1", str(error.exception))
+
             si_rh.write_text("nid,code_grade,code_unite,date_debut,date_fin\n", encoding="utf-8")
             self.run_pull(sources, PULL_DATE)
             self.assertEqual(self.request_snapshot("/personnels", key), (200, []))

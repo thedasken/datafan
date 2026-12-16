@@ -44,6 +44,7 @@ def harmonize(code, table, mappings, referentiels, line):
 def read_si_rh(contents: bytes, comptes, mappings, referentiels):
     personnels = {}
     affectations = []
+    debuts_affectations = set()
     for line, (nid, grade, unite, debut, fin) in read_rows(contents, "SI RH", SI_RH_COLUMNS):
         if not nid or not grade:
             raise ValueError(f"NID ou grade SI RH manquant à la ligne {line}")
@@ -64,6 +65,10 @@ def read_si_rh(contents: bytes, comptes, mappings, referentiels):
             raise ValueError(f"Date d’affectation SI RH au format AAAA-MM-JJ attendue à la ligne {line}")
         if date_fin is not None and date_fin < date_debut:
             raise ValueError(f"Fin d’affectation SI RH antérieure au début à la ligne {line}")
+        debut_affectation = (nid, date_debut)
+        if debut_affectation in debuts_affectations:
+            raise ValueError(f"Date de début d’affectation SI RH en double à la ligne {line}")
+        debuts_affectations.add(debut_affectation)
         affectations.append((nid, code_unite, date_debut, date_fin))
 
     return personnels.values(), affectations
