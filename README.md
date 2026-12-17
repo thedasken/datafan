@@ -63,6 +63,22 @@ Les dates utilisent le format `AAAA-MM-JJ`. Une affectation est courante de sa d
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
+### Rejouer les transformations
+
+Après avoir modifié le fichier `datafan/mappings.json` et sa version, reconstruire l’image (`docker compose build api`) puis rejouer les extraits liés au dernier run silver de la date, sans nouvelle ingestion :
+
+```sh
+docker compose run --rm --no-deps -T api python -m datafan.pipeline --date 2027-01-15 --replay
+```
+
+Le rejeu utilise exactement les entrées enregistrées pour ce run, y compris si une source manquait. Pour reconstruire uniquement le gold depuis le silver réussi courant :
+
+```sh
+docker compose run --rm --no-deps -T api python -m datafan.pipeline --gold-only
+```
+
+Chaque publication gold référence son run silver parent. Les lignes `exploit` identifient le dernier run gold ; ses entrées bronze et la version des mappings se retrouvent via le run silver parent et `transform_run_inputs`.
+
 ### Consulter un rapport de rejet
 
 Si un extrait du pull manque ou contient des erreurs, la commande se termine en échec et affiche le numéro du run silver rejeté. Les extraits disponibles restent dans le bronze et l’API continue de servir la dernière publication réussie. Après correction à la source, relancer le pull avec la même date.

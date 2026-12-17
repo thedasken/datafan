@@ -218,13 +218,64 @@ def run_pull(pull_date, sources_dir):
         rebuild_gold(conn, pull_date, silver_run_id)
 
 
+def replay_pull(pull_date):
+    s3 = boto3.client(
+        "s3", endpoint_url=os.environ["DATAFAN_S3_URL"], region_name="us-east-1",
+        config=Config(s3={"addressing_style": "path"}),
+    )
+    with connect(autocommit=True) as conn:
+        conn.execute("SELECT pg_advisory_lock(%s)", (PIPELINE_LOCK,))
+        run = conn.execute(
+            """SELECT run_id FROM transform_runs WHERE stage = 'silver' AND pull_date = %s
+               ORDER BY run_id DESC LIMIT 1""", (pull_date,),
+        ).fetchone()
+        if run is None:
+            raise PullRejected(f"Aucun run silver pour le pull {pull_date}")
+        rows = conn.execute(
+            """SELECT i.source, i.run_id, i.s3_path FROM transform_run_inputs t
+               JOIN ingestion_runs i ON i.run_id = t.ingestion_run_id
+               WHERE t.transform_run_id = %s""", (run[0],),
+        ).fetchall()
+        inputs = {source: IngestionInput(run_id, path) for source, run_id, path in rows}
+        silver_run_id = rebuild_silver(conn, s3, os.environ["DATAFAN_BRONZE_BUCKET"], pull_date, inputs)
+        rebuild_gold(conn, pull_date, silver_run_id)
+
+
+def run_gold_only():
+    with connect(autocommit=True) as conn:
+        conn.execute("SELECT pg_advisory_lock(%s)", (PIPELINE_LOCK,))
+        run = conn.execute(
+            """SELECT run_id, pull_date FROM transform_runs
+               WHERE stage = 'silver' AND status = 'success' ORDER BY run_id DESC LIMIT 1"""
+        ).fetchone()
+        if run is None:
+            raise PullRejected("Aucun run silver réussi courant")
+        rebuild_gold(conn, run[1], run[0])
+
+
 def main():
     parser = argparse.ArgumentParser(description="Exécuter le pull et publier les référentiels et personnels.")
-    parser.add_argument("--date", type=date.fromisoformat, required=True, help="Date du pull (AAAA-MM-JJ)")
-    parser.add_argument("--sources", type=Path, required=True, help="Répertoire des trois extraits CSV")
+    parser.add_argument("--date", type=date.fromisoformat, help="Date du pull (AAAA-MM-JJ)")
+    parser.add_argument("--sources", type=Path, help="Répertoire des trois extraits CSV")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", action="store_true", help="Rejouer les entrées du dernier run silver de la date")
+    mode.add_argument("--gold-only", action="store_true", help="Reconstruire le gold depuis le silver courant")
     args = parser.parse_args()
+    if args.gold_only:
+        if args.date or args.sources:
+            parser.error("--gold-only ne prend ni --date ni --sources")
+    elif args.replay:
+        if not args.date or args.sources:
+            parser.error("--replay exige --date et ne prend pas --sources")
+    elif not args.date or not args.sources:
+        parser.error("le pull exige --date et --sources")
     try:
-        run_pull(args.date, args.sources)
+        if args.gold_only:
+            run_gold_only()
+        elif args.replay:
+            replay_pull(args.date)
+        else:
+            run_pull(args.date, args.sources)
     except PullRejected as error:
         raise SystemExit(str(error)) from None
 

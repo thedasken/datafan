@@ -879,3 +879,57 @@ class InterruptedBronzeIngestionEndToEnd(BronzeIngestionCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplayLineageEndToEnd(GradesComposeCase):
+    def test_rejoue_le_bronze_et_reconstruit_le_gold(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = root / 'sources'
+            copytree(SOURCES, sources)
+            si_rh = sources / 'si_rh.csv'
+            si_rh.write_text(si_rh.read_text().replace('RH-G1', 'RH-NOUVEAU'))
+            with self.assertRaises(RuntimeError):
+                self.run_pull(sources, PULL_DATE)
+            rejected = self.query("SELECT row_to_json(t) FROM transform_runs t WHERE stage = 'silver'")
+            self.assertEqual((rejected['status'], rejected['mapping_version']), ('rejected', 'gouv-si-rh-v1'))
+            inputs = self.assert_run_inputs(rejected['run_id'], ['gouv', 'si_rh', 'ldap'])
+            self.assertEqual(self.query(f"SELECT count(*) FROM transform_run_inputs WHERE transform_run_id = {rejected['run_id']}"), 3)
+            diagnostics = self.query("SELECT json_agg(detail) FROM rejects")
+            self.assertTrue(any('RH-NOUVEAU' in detail for detail in diagnostics))
+            bronze = self.bronze_objects()
+            mapping = json.loads((ROOT / 'datafan' / 'mappings.json').read_text())
+            mapping['version'] = 'gouv-si-rh-v2'
+            mapping['grades']['RH-NOUVEAU'] = 'G1'
+            mapping_file = root / 'mappings.json'
+            mapping_file.write_text(json.dumps(mapping))
+            self.compose('run', '--rm', '--no-deps', '-T', '-v',
+                         f'{mapping_file}:/app/datafan/mappings.json:ro', 'api',
+                         'python', '-m', 'datafan.pipeline', '--date', PULL_DATE, '--replay')
+            silver = self.query("SELECT row_to_json(t) FROM transform_runs t WHERE stage = 'silver' AND status = 'success'")
+            self.assertEqual(silver['mapping_version'], 'gouv-si-rh-v2')
+            replay_inputs = self.assert_run_inputs(silver['run_id'], ['gouv', 'si_rh', 'ldap'])
+            self.assertEqual(inputs, replay_inputs)
+            self.assertEqual(self.query(f"SELECT count(*) FROM transform_run_inputs WHERE transform_run_id = {silver['run_id']}"), 3)
+            self.assertEqual(bronze, self.bronze_objects())
+            for entry in inputs.values():
+                self.assertEqual(hashlib.sha256(bytes.fromhex(bronze[entry['s3_path']])).hexdigest(), entry['content_hash'])
+            self.assertEqual(self.request_snapshot('/personnels', 'cle-factice-annuaire'),
+                             (200, [{'uid': 'd.demo', 'code_grade': 'G1', 'code_unite': 'U1'}]))
+            before = self.query("SELECT json_agg(row_to_json(e) ORDER BY table_name) FROM exploit e")
+            self.assertEqual(len(before), 3)
+            gold_id = before[0]['run_id']
+            self.assertTrue(all(row['run_id'] == gold_id for row in before))
+            gold = self.query(f"SELECT row_to_json(t) FROM transform_runs t WHERE run_id = {gold_id}")
+            self.assertEqual((gold['stage'], gold['status'], gold['parent_run_id'], gold['mapping_version']),
+                             ('gold', 'success', silver['run_id'], None))
+            counts = self.query("SELECT json_build_array((SELECT count(*) FROM ingestion_runs), (SELECT count(*) FROM transform_runs WHERE stage = 'silver'), (SELECT count(*) FROM transform_runs WHERE stage = 'gold'))")
+            self.compose('run', '--rm', '--no-deps', '-T', 'api', 'python', '-m', 'datafan.pipeline', '--gold-only')
+            after = self.query("SELECT json_agg(row_to_json(e) ORDER BY table_name) FROM exploit e")
+            self.assertEqual([x['content_hash'] for x in before], [x['content_hash'] for x in after])
+            new_gold_id = after[0]['run_id']
+            self.assertNotEqual(gold_id, new_gold_id)
+            self.assertTrue(all(row['run_id'] == new_gold_id for row in after))
+            new_gold = self.query(f"SELECT row_to_json(t) FROM transform_runs t WHERE run_id = {new_gold_id}")
+            self.assertEqual(new_gold['parent_run_id'], silver['run_id'])
+            self.assertEqual(self.query("SELECT json_build_array((SELECT count(*) FROM ingestion_runs), (SELECT count(*) FROM transform_runs WHERE stage = 'silver'), (SELECT count(*) FROM transform_runs WHERE stage = 'gold'))"), [counts[0], counts[1], counts[2] + 1])
