@@ -267,7 +267,8 @@ class GradesEndToEnd(GradesComposeCase):
         _, headers, _ = self.request_snapshot_bytes("/personnels", API_KEYS_BY_GOLD_TABLE["personnels"])
         etag = headers["ETag"]
         self.assertIsNotNone(etag)
-        for key, expected_status in ((None, 401), ("inconnue", 401), ("cle-factice-grades", 403)):
+        denied_keys = ((None, 401), ("inconnue", 401), (API_KEYS_BY_GOLD_TABLE["grades"], 403))
+        for key, expected_status in denied_keys:
             with self.subTest(key=key):
                 status, headers, body = self.request_snapshot_bytes(
                     "/personnels", key, if_none_match=etag,
