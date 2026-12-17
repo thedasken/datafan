@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime
 import errno
 import hashlib
 import json
@@ -39,6 +40,11 @@ EXPECTED_GOLD_HASHES = {
     "grades": "33448a2d8b955eb7f0936f7813e75486c27db409255959c975bcb4d607d0c56a",
     "unites": "de0ce743ffed536435a0ca94405b69da81ba1614b9fe3981c912ff538603a8f9",
     "personnels": "b68101bf4e1245b9e96f62bf62a3a6d5cc09c0bb1a278df47e565304efe699e6",
+}
+SNAPSHOT_ROLES = {
+    "grades": "cle-factice-grades",
+    "unites": "cle-factice-unites",
+    "personnels": "cle-factice-annuaire",
 }
 
 
@@ -100,13 +106,19 @@ class GradesComposeCase(unittest.TestCase):
         return self.request_snapshot("/grades", key)
 
     def request_snapshot(self, endpoint, key):
+        status, _, body = self.request_snapshot_bytes(endpoint, key)
+        return status, json.loads(body)
+
+    def request_snapshot_bytes(self, endpoint, key, *, if_none_match=None):
         headers = {"X-API-Key": key} if key is not None else {}
+        if if_none_match is not None:
+            headers["If-None-Match"] = if_none_match
         try:
             response = urlopen(Request(f"{self.api}{endpoint}", headers=headers), timeout=10)
         except HTTPError as error:
             response = error
         with response:
-            return response.status, json.load(response)
+            return response.status, response.headers, response.read()
 
     def query(self, sql):
         return json.loads(self.compose(
@@ -230,6 +242,36 @@ class GradesEndToEnd(GradesComposeCase):
             "JOIN ingestion_runs i ON i.run_id = t.ingestion_run_id "
             f"WHERE t.transform_run_id = {silver['run_id']}"
         ), ["gouv", "ldap", "si_rh"])
+
+    def test_validateurs_faibles_et_forts_sur_les_trois_snapshots(self):
+        hashes = self.query("SELECT json_object_agg(table_name, content_hash) FROM exploit")
+        for table, key in SNAPSHOT_ROLES.items():
+            with self.subTest(table=table):
+                strong_etag = f'"{hashes[table]}"'
+                etag = f'W/{strong_etag}'
+                status, headers, _ = self.request_snapshot_bytes(f"/{table}", key)
+                self.assertEqual((status, headers["ETag"]), (200, etag))
+                for validator in (
+                    etag, strong_etag, f'"ancien,opaque", {strong_etag}', "*",
+                ):
+                    status, headers, body = self.request_snapshot_bytes(
+                        f"/{table}", key, if_none_match=validator,
+                    )
+                    self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+
+    def test_un_validateur_valide_ne_change_pas_les_refus_d_acces(self):
+        _, headers, _ = self.request_snapshot_bytes("/personnels", SNAPSHOT_ROLES["personnels"])
+        etag = headers["ETag"]
+        self.assertIsNotNone(etag)
+        for key, expected_status in ((None, 401), ("inconnue", 401), ("cle-factice-grades", 403)):
+            with self.subTest(key=key):
+                status, headers, body = self.request_snapshot_bytes(
+                    "/personnels", key, if_none_match=etag,
+                )
+                self.assertEqual(status, expected_status)
+                self.assertIsNone(headers["ETag"])
+                self.assertEqual(set(json.loads(body)), {"detail"})
+                self.assertNotIn(b"d.demo", body)
 
 
 class FirstUnitsPublicationEndToEnd(GradesComposeCase):
@@ -778,7 +820,13 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
         self.assertEqual(self.assert_bronze_ingestion(PULL_DATE), first_entries)
 
         next_date = "2027-01-16"
+        before = self.exploit_by_table()
+        etags = {
+            table: self.request_snapshot_bytes(f"/{table}", key)[1]["ETag"]
+            for table, key in SNAPSHOT_ROLES.items()
+        }
         self.run_pull(SOURCES, next_date)
+        after = self.exploit_by_table()
         entries = self.assert_bronze_ingestion(PULL_DATE, next_date)
         self.assertEqual(entries[:3], first_entries)
         self.assertEqual(
@@ -786,6 +834,115 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
             {entry["source"]: entry["content_hash"] for entry in first_entries},
         )
         self.assertEqual(self.request_grades("cle-factice-grades"), published)
+
+        for table, key in SNAPSHOT_ROLES.items():
+            with self.subTest(table=table):
+                self.assertGreater(
+                    datetime.fromisoformat(after[table]["last_updated_at"]),
+                    datetime.fromisoformat(before[table]["last_updated_at"]),
+                )
+                self.assertEqual(after[table]["content_hash"], before[table]["content_hash"])
+                etag = etags[table]
+                self.assertEqual(etag, f'W/"{before[table]["content_hash"]}"')
+                status, headers, body = self.request_snapshot_bytes(
+                    f"/{table}", key, if_none_match=etag,
+                )
+                self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+
+    def exploit_by_table(self):
+        return self.query("SELECT json_object_agg(e.table_name, row_to_json(e)) FROM exploit e")
+
+
+class ConcurrentGoldPublicationEndToEnd(GradesComposeCase):
+    def wait_for_lock(self, table, mode, *, granted=False, operation=None):
+        deadline = monotonic() + 30
+        while monotonic() < deadline:
+            if self.query(
+                f"SELECT to_json(EXISTS (SELECT FROM pg_locks WHERE relation = '{table}'::regclass "
+                f"AND mode = '{mode}' AND granted = {str(granted).lower()}))"
+            ):
+                return
+            if operation is not None and operation.done():
+                operation.result()
+                self.fail(f"L’opération s’est terminée avant le verrou {mode} sur {table}")
+            sleep(0.1)
+        self.fail(f"Verrou {mode} sur {table} non observé")
+
+    def test_le_corps_et_l_etag_restent_coherents_pendant_la_publication(self):
+        self.run_pull(SOURCES, PULL_DATE)
+        key = SNAPSHOT_ROLES["personnels"]
+        status, headers, before_body = self.request_snapshot_bytes("/personnels", key)
+        before_etag = headers["ETag"]
+        self.assertEqual((status, json.loads(before_body)), (
+            200, [{"uid": "d.demo", "code_grade": "G1", "code_unite": "U1"}],
+        ))
+        self.assertIsNotNone(before_etag)
+        before_refs = {
+            table: self.request_snapshot_bytes(f"/{table}", SNAPSHOT_ROLES[table])[1]["ETag"]
+            for table in ("grades", "unites")
+        }
+
+        # Le verrou de table force la lecture gold à attendre la fin de la publication.
+        self.compose(
+            "exec", "-T", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
+            "-U", "datafan", "-d", "datafan", "-c",
+            """CREATE FUNCTION lock_gold_personnels() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    LOCK TABLE gold.personnels IN ACCESS EXCLUSIVE MODE;
+                    RETURN NULL;
+                END;
+                $$;
+                CREATE TRIGGER lock_gold_personnels BEFORE DELETE ON gold.personnels
+                FOR EACH STATEMENT EXECUTE FUNCTION lock_gold_personnels();""",
+        )
+        with TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=2) as executor:
+            sources = copytree(SOURCES, Path(directory) / "sources")
+            si_rh = sources / "si_rh.csv"
+            si_rh.write_text(si_rh.read_text(encoding="utf-8").replace("RH-U1", "RH-U2"), encoding="utf-8")
+            with subprocess.Popen(
+                ["docker", "compose", "-p", self.project, "exec", "-T", "db", "psql",
+                 "-XqAt", "-v", "ON_ERROR_STOP=1", "-U", "datafan", "-d", "datafan"],
+                cwd=ROOT, env=self.env, stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as blocker:
+                # SHARE autorise la lecture du hash mais bloque l'écriture d'exploit.
+                assert blocker.stdin is not None
+                blocker.stdin.write("BEGIN; LOCK TABLE exploit IN SHARE MODE;\n")
+                blocker.stdin.flush()
+                try:
+                    self.wait_for_lock("exploit", "ShareLock", granted=True)
+                    pull = executor.submit(self.run_pull, sources, "2027-01-17")
+                    self.wait_for_lock("exploit", "RowExclusiveLock", operation=pull)
+                    reading = executor.submit(self.request_snapshot_bytes, "/personnels", key)
+                    self.wait_for_lock("gold.personnels", "AccessShareLock", operation=reading)
+                finally:
+                    _, errors = blocker.communicate("ROLLBACK;\n", timeout=10)
+                    self.assertEqual(blocker.returncode, 0, errors)
+            pull.result(timeout=60)
+            concurrent_status, concurrent_headers, concurrent_body = reading.result(timeout=15)
+
+        status, headers, after_body = self.request_snapshot_bytes(
+            "/personnels", key, if_none_match=before_etag,
+        )
+        new_hash = self.query("SELECT to_json(content_hash) FROM exploit WHERE table_name = 'personnels'")
+        after_etag = headers["ETag"]
+        self.assertEqual((status, after_etag), (200, f'W/"{new_hash}"'))
+        self.assertNotEqual(after_etag, before_etag)
+        self.assertEqual(json.loads(after_body), [{"uid": "d.demo", "code_grade": "G1", "code_unite": "U2"}])
+        self.assertEqual(self.query(
+            "SELECT json_build_array((SELECT code_unite FROM silver.affectations), "
+            "(SELECT code_unite FROM gold.personnels))"
+        ), ["U2", "U2"])
+        self.assertEqual(
+            (concurrent_status, concurrent_headers["ETag"], concurrent_body),
+            (200, before_etag, before_body),
+        )
+        for table, etag in before_refs.items():
+            with self.subTest(table=table):
+                self.assertIsNotNone(etag)
+                status, headers, body = self.request_snapshot_bytes(
+                    f"/{table}", SNAPSHOT_ROLES[table], if_none_match=etag,
+                )
+                self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
 
 
 class ConcurrentBronzeIngestionCase(BronzeIngestionCase):

@@ -1,9 +1,11 @@
 import hmac
 import json
 import os
+import re
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi import Depends, FastAPI, Header, HTTPException, Response, Security
+from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from psycopg import sql
 from psycopg.errors import UndefinedTable
@@ -14,6 +16,8 @@ from datafan.db import COLONNES_PERSONNELS, SELECT_GOLD_PERSONNELS, SELECT_GOLD_
 
 app = FastAPI(title="DATA FAN")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+IfNoneMatch = Annotated[list[str] | None, Header()]
+ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*(?:W/)?"([\x21\x23-\x7e\x80-\xff]*)"[ \t]*(?=,|$)')
 
 
 def require_role(endpoint: str, forbidden_detail: str):
@@ -36,35 +40,45 @@ def health():
 
 
 def list_gold(
-    table_name: str, query: sql.Composable, unavailable_detail: str, *, require_publication: bool = False
-):
+    table_name: str, query: sql.Composable, unavailable_detail: str,
+    if_none_match: list[str] | None, *, projection: list[str] | None = None,
+) -> Response:
     try:
         with connect() as conn, conn.cursor(row_factory=dict_row) as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            if require_publication:
-                publication = cursor.execute(
-                    "SELECT 1 FROM exploit WHERE table_name = %s", (table_name,)
-                ).fetchone()
-                if publication is None:
-                    raise HTTPException(status_code=503, detail=unavailable_detail)
-            return cursor.execute(query).fetchall()
+            publication = cursor.execute(
+                "SELECT content_hash FROM exploit WHERE table_name = %s", (table_name,)
+            ).fetchone()
+            if publication is None:
+                raise HTTPException(status_code=503, detail=unavailable_detail)
+
+            content_hash = publication["content_hash"]
+            headers = {"ETag": f'W/"{content_hash}"'}
+            validators = ",".join(if_none_match or ())
+            if validators.strip() == "*" or content_hash in ENTITY_TAG.findall(validators):
+                return Response(status_code=304, headers=headers)
+            rows = cursor.execute(query).fetchall()
     except UndefinedTable as error:
         raise HTTPException(status_code=503, detail=unavailable_detail) from error
 
+    if projection is not None:
+        rows = [{column: row[column] for column in projection} for row in rows]
+    return JSONResponse(rows, headers=headers)
+
 
 @app.get("/grades", dependencies=[Depends(require_role("/grades", "Accès aux grades interdit"))])
-def list_grades():
+def list_grades(if_none_match: IfNoneMatch = None):
     return list_gold(
         "grades", SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", "grades")),
-        "Référentiel des grades indisponible",
+        "Référentiel des grades indisponible", if_none_match,
     )
 
 
 @app.get("/unites", dependencies=[Depends(require_role("/unites", "Accès aux unités interdit"))])
-def list_unites():
+def list_unites(if_none_match: IfNoneMatch = None):
     return list_gold(
         "unites", SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", "unites")),
-        "Référentiel des unités indisponible", require_publication=True,
+        "Référentiel des unités indisponible", if_none_match,
     )
 
 
@@ -72,14 +86,17 @@ PERSONNELS_FORBIDDEN = "Accès aux personnels interdit"
 
 
 @app.get("/personnels")
-def list_personnels(role: Annotated[dict, Depends(require_role("/personnels", PERSONNELS_FORBIDDEN))]):
+def list_personnels(
+    role: Annotated[dict, Depends(require_role("/personnels", PERSONNELS_FORBIDDEN))],
+    if_none_match: IfNoneMatch = None,
+):
     projection = role.get("projection")
     if (
         not isinstance(projection, list) or not projection
         or any(column not in COLONNES_PERSONNELS for column in projection)
     ):
         raise HTTPException(status_code=403, detail=PERSONNELS_FORBIDDEN)
-    rows = list_gold(
-        "personnels", SELECT_GOLD_PERSONNELS, "Personnels indisponibles", require_publication=True,
+    return list_gold(
+        "personnels", SELECT_GOLD_PERSONNELS, "Personnels indisponibles",
+        if_none_match, projection=projection,
     )
-    return [{column: row[column] for column in projection} for row in rows]
