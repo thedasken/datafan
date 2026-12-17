@@ -877,8 +877,6 @@ class InterruptedBronzeIngestionEndToEnd(BronzeIngestionCase):
         self.assertEqual(self.request_grades("cle-factice-grades"), (200, EXPECTED_GRADES))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ReplayLineageEndToEnd(GradesComposeCase):
@@ -912,6 +910,7 @@ class ReplayLineageEndToEnd(GradesComposeCase):
             self.assertEqual(inputs, replay_inputs)
             self.assertEqual(self.query(f"SELECT count(*) FROM transform_run_inputs WHERE transform_run_id = {silver['run_id']}"), 3)
             self.assertEqual(bronze, self.bronze_objects())
+            self.assertEqual(self.query('SELECT count(*) FROM ingestion_runs'), 3)
             for entry in inputs.values():
                 self.assertEqual(hashlib.sha256(bytes.fromhex(bronze[entry['s3_path']])).hexdigest(), entry['content_hash'])
             self.assertEqual(self.request_snapshot('/personnels', 'cle-factice-annuaire'),
@@ -923,13 +922,19 @@ class ReplayLineageEndToEnd(GradesComposeCase):
             gold = self.query(f"SELECT row_to_json(t) FROM transform_runs t WHERE run_id = {gold_id}")
             self.assertEqual((gold['stage'], gold['status'], gold['parent_run_id'], gold['mapping_version']),
                              ('gold', 'success', silver['run_id'], None))
+            gold_data = self.query("SELECT json_build_array((SELECT json_agg(g ORDER BY code) FROM gold.grades g), (SELECT json_agg(u ORDER BY code) FROM gold.unites u), (SELECT json_agg(p ORDER BY uid) FROM gold.personnels p))")
             counts = self.query("SELECT json_build_array((SELECT count(*) FROM ingestion_runs), (SELECT count(*) FROM transform_runs WHERE stage = 'silver'), (SELECT count(*) FROM transform_runs WHERE stage = 'gold'))")
             self.compose('run', '--rm', '--no-deps', '-T', 'api', 'python', '-m', 'datafan.pipeline', '--gold-only')
             after = self.query("SELECT json_agg(row_to_json(e) ORDER BY table_name) FROM exploit e")
             self.assertEqual([x['content_hash'] for x in before], [x['content_hash'] for x in after])
+            self.assertEqual(gold_data, self.query("SELECT json_build_array((SELECT json_agg(g ORDER BY code) FROM gold.grades g), (SELECT json_agg(u ORDER BY code) FROM gold.unites u), (SELECT json_agg(p ORDER BY uid) FROM gold.personnels p))"))
             new_gold_id = after[0]['run_id']
             self.assertNotEqual(gold_id, new_gold_id)
             self.assertTrue(all(row['run_id'] == new_gold_id for row in after))
             new_gold = self.query(f"SELECT row_to_json(t) FROM transform_runs t WHERE run_id = {new_gold_id}")
             self.assertEqual(new_gold['parent_run_id'], silver['run_id'])
             self.assertEqual(self.query("SELECT json_build_array((SELECT count(*) FROM ingestion_runs), (SELECT count(*) FROM transform_runs WHERE stage = 'silver'), (SELECT count(*) FROM transform_runs WHERE stage = 'gold'))"), [counts[0], counts[1], counts[2] + 1])
+
+
+if __name__ == "__main__":
+    unittest.main()
