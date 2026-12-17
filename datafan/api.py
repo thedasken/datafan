@@ -45,6 +45,8 @@ def list_gold(
     projection: list[str] | None = None,
 ) -> Response:
     headers = {}
+    validators = ",".join(if_none_match or ())
+    wildcard = validators.strip() == "*"
     try:
         with connect() as conn, conn.cursor(row_factory=dict_row) as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -57,10 +59,13 @@ def list_gold(
             if publication is not None:
                 content_hash = publication["content_hash"]
                 headers["ETag"] = f'W/"{content_hash}"'
-                validators = ",".join(if_none_match or ())
-                if validators.strip() == "*" or content_hash in ENTITY_TAG.findall(validators):
+                if wildcard or content_hash in ENTITY_TAG.findall(validators):
                     return Response(status_code=304, headers=headers)
-            rows = cursor.execute(query).fetchall()
+            cursor.execute(query)
+            # Before publication, the wildcard can match only if the gold query succeeds.
+            if wildcard:
+                return Response(status_code=304)
+            rows = cursor.fetchall()
     except UndefinedTable as error:
         raise HTTPException(status_code=503, detail=unavailable_detail) from error
 

@@ -282,7 +282,10 @@ class GradesEndToEnd(GradesComposeCase):
 class FirstUnitsPublicationEndToEnd(GradesComposeCase):
     def test_unites_indisponibles_jusqua_la_premiere_publication(self):
         key = "cle-factice-unites"
+        grades_key = API_KEYS_BY_GOLD_TABLE["grades"]
         self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
+        status, _, _ = self.request_snapshot_bytes("/grades", grades_key, if_none_match="*")
+        self.assertEqual(status, 503)
 
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
@@ -292,8 +295,11 @@ class FirstUnitsPublicationEndToEnd(GradesComposeCase):
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, PULL_DATE)
             self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
-            status, headers, body = self.request_snapshot_bytes("/grades", API_KEYS_BY_GOLD_TABLE["grades"])
+            status, _, _ = self.request_snapshot_bytes("/unites", key, if_none_match="*")
+            self.assertEqual(status, 503)
+            status, headers, body = self.request_snapshot_bytes("/grades", grades_key)
             self.assertEqual((status, headers["ETag"], json.loads(body)), (200, None, []))
+            self.assert_not_modified("grades", None, validator="*")
 
             grades_only = "".join(
                 line for line in original.splitlines(keepends=True)
