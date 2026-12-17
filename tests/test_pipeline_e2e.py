@@ -41,7 +41,7 @@ EXPECTED_GOLD_HASHES = {
     "unites": "de0ce743ffed536435a0ca94405b69da81ba1614b9fe3981c912ff538603a8f9",
     "personnels": "b68101bf4e1245b9e96f62bf62a3a6d5cc09c0bb1a278df47e565304efe699e6",
 }
-SNAPSHOT_ROLES = {
+API_KEYS_BY_GOLD_TABLE = {
     "grades": "cle-factice-grades",
     "unites": "cle-factice-unites",
     "personnels": "cle-factice-annuaire",
@@ -71,11 +71,11 @@ class GradesComposeCase(unittest.TestCase):
             "POSTGRES_PASSWORD": uuid4().hex,
             "DATAFAN_API_PORT": "0",
             "DATAFAN_API_ROLES": json.dumps({
-                "grades": {"key": "cle-factice-grades", "endpoints": ["/grades"]},
-                "unites": {"key": "cle-factice-unites", "endpoints": ["/unites"]},
+                "grades": {"key": API_KEYS_BY_GOLD_TABLE["grades"], "endpoints": ["/grades"]},
+                "unites": {"key": API_KEYS_BY_GOLD_TABLE["unites"], "endpoints": ["/unites"]},
                 "sans-grades": {"key": "cle-factice-sans-grades", "endpoints": []},
                 "Annuaire Démo": {
-                    "key": "cle-factice-annuaire", "endpoints": ["/personnels"],
+                    "key": API_KEYS_BY_GOLD_TABLE["personnels"], "endpoints": ["/personnels"],
                     "projection": ["uid", "code_grade", "code_unite"],
                 },
                 "uid-seul": {
@@ -119,6 +119,13 @@ class GradesComposeCase(unittest.TestCase):
             response = error
         with response:
             return response.status, response.headers, response.read()
+
+    def assert_not_modified(self, table, etag, *, validator=None):
+        status, headers, body = self.request_snapshot_bytes(
+            f"/{table}", API_KEYS_BY_GOLD_TABLE[table],
+            if_none_match=etag if validator is None else validator,
+        )
+        self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
 
     def query(self, sql):
         return json.loads(self.compose(
@@ -245,7 +252,7 @@ class GradesEndToEnd(GradesComposeCase):
 
     def test_validateurs_faibles_et_forts_sur_les_trois_snapshots(self):
         hashes = self.query("SELECT json_object_agg(table_name, content_hash) FROM exploit")
-        for table, key in SNAPSHOT_ROLES.items():
+        for table, key in API_KEYS_BY_GOLD_TABLE.items():
             with self.subTest(table=table):
                 strong_etag = f'"{hashes[table]}"'
                 etag = f'W/{strong_etag}'
@@ -254,13 +261,10 @@ class GradesEndToEnd(GradesComposeCase):
                 for validator in (
                     etag, strong_etag, f'"ancien,opaque", {strong_etag}', "*",
                 ):
-                    status, headers, body = self.request_snapshot_bytes(
-                        f"/{table}", key, if_none_match=validator,
-                    )
-                    self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+                    self.assert_not_modified(table, etag, validator=validator)
 
     def test_un_validateur_valide_ne_change_pas_les_refus_d_acces(self):
-        _, headers, _ = self.request_snapshot_bytes("/personnels", SNAPSHOT_ROLES["personnels"])
+        _, headers, _ = self.request_snapshot_bytes("/personnels", API_KEYS_BY_GOLD_TABLE["personnels"])
         etag = headers["ETag"]
         self.assertIsNotNone(etag)
         for key, expected_status in ((None, 401), ("inconnue", 401), ("cle-factice-grades", 403)):
@@ -287,6 +291,8 @@ class FirstUnitsPublicationEndToEnd(GradesComposeCase):
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, PULL_DATE)
             self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
+            status, headers, body = self.request_snapshot_bytes("/grades", API_KEYS_BY_GOLD_TABLE["grades"])
+            self.assertEqual((status, headers["ETag"], json.loads(body)), (200, None, []))
 
             grades_only = "".join(
                 line for line in original.splitlines(keepends=True)
@@ -823,7 +829,7 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
         before = self.exploit_by_table()
         etags = {
             table: self.request_snapshot_bytes(f"/{table}", key)[1]["ETag"]
-            for table, key in SNAPSHOT_ROLES.items()
+            for table, key in API_KEYS_BY_GOLD_TABLE.items()
         }
         self.run_pull(SOURCES, next_date)
         after = self.exploit_by_table()
@@ -835,7 +841,7 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
         )
         self.assertEqual(self.request_grades("cle-factice-grades"), published)
 
-        for table, key in SNAPSHOT_ROLES.items():
+        for table in API_KEYS_BY_GOLD_TABLE:
             with self.subTest(table=table):
                 self.assertGreater(
                     datetime.fromisoformat(after[table]["last_updated_at"]),
@@ -844,10 +850,7 @@ class DatedBronzeIngestionEndToEnd(GradesComposeCase):
                 self.assertEqual(after[table]["content_hash"], before[table]["content_hash"])
                 etag = etags[table]
                 self.assertEqual(etag, f'W/"{before[table]["content_hash"]}"')
-                status, headers, body = self.request_snapshot_bytes(
-                    f"/{table}", key, if_none_match=etag,
-                )
-                self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+                self.assert_not_modified(table, etag)
 
     def exploit_by_table(self):
         return self.query("SELECT json_object_agg(e.table_name, row_to_json(e)) FROM exploit e")
@@ -870,7 +873,7 @@ class ConcurrentGoldPublicationEndToEnd(GradesComposeCase):
 
     def test_le_corps_et_l_etag_restent_coherents_pendant_la_publication(self):
         self.run_pull(SOURCES, PULL_DATE)
-        key = SNAPSHOT_ROLES["personnels"]
+        key = API_KEYS_BY_GOLD_TABLE["personnels"]
         status, headers, before_body = self.request_snapshot_bytes("/personnels", key)
         before_etag = headers["ETag"]
         self.assertEqual((status, json.loads(before_body)), (
@@ -878,7 +881,7 @@ class ConcurrentGoldPublicationEndToEnd(GradesComposeCase):
         ))
         self.assertIsNotNone(before_etag)
         before_refs = {
-            table: self.request_snapshot_bytes(f"/{table}", SNAPSHOT_ROLES[table])[1]["ETag"]
+            table: self.request_snapshot_bytes(f"/{table}", API_KEYS_BY_GOLD_TABLE[table])[1]["ETag"]
             for table in ("grades", "unites")
         }
 
@@ -939,10 +942,7 @@ class ConcurrentGoldPublicationEndToEnd(GradesComposeCase):
         for table, etag in before_refs.items():
             with self.subTest(table=table):
                 self.assertIsNotNone(etag)
-                status, headers, body = self.request_snapshot_bytes(
-                    f"/{table}", SNAPSHOT_ROLES[table], if_none_match=etag,
-                )
-                self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+                self.assert_not_modified(table, etag)
 
 
 class ConcurrentBronzeIngestionCase(BronzeIngestionCase):

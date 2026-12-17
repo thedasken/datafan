@@ -41,22 +41,25 @@ def health():
 
 def list_gold(
     table_name: str, query: sql.Composable, unavailable_detail: str,
-    if_none_match: list[str] | None, *, projection: list[str] | None = None,
+    if_none_match: list[str] | None, *, require_publication: bool = True,
+    projection: list[str] | None = None,
 ) -> Response:
+    headers = {}
     try:
         with connect() as conn, conn.cursor(row_factory=dict_row) as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             publication = cursor.execute(
                 "SELECT content_hash FROM exploit WHERE table_name = %s", (table_name,)
             ).fetchone()
-            if publication is None:
+            if publication is None and require_publication:
                 raise HTTPException(status_code=503, detail=unavailable_detail)
 
-            content_hash = publication["content_hash"]
-            headers = {"ETag": f'W/"{content_hash}"'}
-            validators = ",".join(if_none_match or ())
-            if validators.strip() == "*" or content_hash in ENTITY_TAG.findall(validators):
-                return Response(status_code=304, headers=headers)
+            if publication is not None:
+                content_hash = publication["content_hash"]
+                headers["ETag"] = f'W/"{content_hash}"'
+                validators = ",".join(if_none_match or ())
+                if validators.strip() == "*" or content_hash in ENTITY_TAG.findall(validators):
+                    return Response(status_code=304, headers=headers)
             rows = cursor.execute(query).fetchall()
     except UndefinedTable as error:
         raise HTTPException(status_code=503, detail=unavailable_detail) from error
@@ -70,7 +73,7 @@ def list_gold(
 def list_grades(if_none_match: IfNoneMatch = None):
     return list_gold(
         "grades", SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", "grades")),
-        "Référentiel des grades indisponible", if_none_match,
+        "Référentiel des grades indisponible", if_none_match, require_publication=False,
     )
 
 
