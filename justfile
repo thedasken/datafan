@@ -7,6 +7,12 @@ build:
 up:
     docker compose up -d --wait
 
+offline-pack archive="datafan-images.tar":
+    ./scripts/offline.sh pack {{quote(archive)}}
+
+offline-up archive="datafan-images.tar":
+    ./scripts/offline.sh up {{quote(archive)}}
+
 test-validation:
     python3 -m unittest tests.test_validation tests.test_e2e_runner -v
 

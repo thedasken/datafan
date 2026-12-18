@@ -59,11 +59,15 @@ Le silver applique le [mapping versionné](datafan/mappings.json) aux codes SI R
 
 Les dates utilisent le format `AAAA-MM-JJ`. Une affectation est courante de sa date de début à sa date de fin, toutes deux incluses. Une fin vide indique une affectation sans fin connue. Si plusieurs affectations s’appliquent à la date du pull, celle qui a commencé le plus récemment est retenue.
 
-`GET /personnels` renvoie un tableau trié par `uid` pour les personnels SI RH ayant une correspondance LDAP. Annuaire Démo reçoit les trois colonnes `uid`, `code_grade` et `code_unite`, où `code_unite` vaut `null` en l’absence d’affectation courante. Chaque rôle autorisé sur cet endpoint configure une projection non vide parmi ces colonnes, par exemple `["uid"]`. L’endpoint renvoie `503` jusqu’à sa première publication réussie. Une publication vide renvoie `200` et `[]`.
+`GET /personnels` renvoie un tableau trié par `uid` pour les personnels SI RH ayant une correspondance LDAP. Annuaire Démo reçoit les trois colonnes `uid`, `code_grade` et `code_unite`, où `code_unite` vaut `null` en l’absence d’affectation courante. Chaque rôle autorisé sur cet endpoint configure une projection non vide parmi ces colonnes, par exemple `["uid"]`.
 
-Chaque endpoint renvoie le snapshot complet en une seule réponse. Avec `Accept-Encoding: gzip`, le corps JSON est compressé et la réponse indique `Content-Encoding: gzip`. Les réponses `200` et `304` portent `Cache-Control: private`. Après publication, elles portent également l’ETag faible du gold. Pour un même endpoint et une même clé d’API, renvoyer cet ETag dans `If-None-Match` permet d’obtenir un `304` sans corps si le snapshot est inchangé.
+Chaque endpoint gold renvoie `503` à un rôle autorisé jusqu’à la première publication réussie, y compris avec `If-None-Match`. Une publication vide renvoie `200` et `[]`. Avec `Accept-Encoding: gzip`, le snapshot JSON complet est compressé et la réponse indique `Content-Encoding: gzip`. Les réponses `200` et `304` portent `Cache-Control: private` et l’ETag faible du gold. Pour un même endpoint et une même clé d’API, renvoyer cet ETag dans `If-None-Match` permet d’obtenir un `304` sans corps si le snapshot est inchangé.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
+
+### Démarrer sans accès à Internet
+
+Sur une machine connectée de même architecture que la cible, lancer `just offline-pack`. Transférer `datafan-images.tar` et le checkout de la même révision sur la cible. Après avoir configuré son fichier `.env` comme ci-dessus, lancer `just offline-up`, puis exécuter la commande du pull. Les deux recettes acceptent un chemin d’archive en argument.
 
 ### Rejouer les transformations
 
@@ -106,7 +110,7 @@ Si une correction modifie un rapport de rejet, reproduire le cas dans `test-vali
 Les tests de bout en bout utilisent des projets Compose temporaires avec leurs propres volumes et ports HTTP. Les projets sont supprimés en fin de test. Pendant une correction, cibler la méthode de test par son nom qualifié.
 
 ```sh
-python3 -m unittest tests.test_pipeline_e2e.FirstUnitsPublicationEndToEnd.test_unites_indisponibles_jusqua_la_premiere_publication -v
+python3 -m unittest tests.test_pipeline_e2e.FirstPublicationEndToEnd.test_les_snapshots_attendent_la_premiere_publication -v
 ```
 
 Garder les tests ciblés pendant les corrections de revue, puis lancer la suite de bout en bout sur la révision finale. La suite exécute deux classes Compose en parallèle. Utiliser `just test-e2e 1` pour une exécution séquentielle. Avec `Ctrl+C`, les classes en attente sont annulées et les classes actives terminent leur nettoyage.
