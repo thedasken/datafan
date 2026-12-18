@@ -1,3 +1,4 @@
+import gzip
 import hmac
 import json
 import os
@@ -17,7 +18,12 @@ from datafan.db import COLONNES_PERSONNELS, SELECT_GOLD_PERSONNELS, SELECT_GOLD_
 app = FastAPI(title="DATA FAN")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 IfNoneMatch = Annotated[list[str] | None, Header()]
+AcceptEncoding = Annotated[list[str] | None, Header()]
 ENTITY_TAG = re.compile(r'(?:^|,)[ \t]*(?:W/)?"([\x21\x23-\x7e\x80-\xff]*)"[ \t]*(?=,|$)')
+GZIP_PREFERENCE = re.compile(
+    r"(gzip|\*)(?:[ \t]*;[ \t]*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 def require_role(endpoint: str, forbidden_detail: str):
@@ -39,12 +45,22 @@ def health():
     return {"status": "ok"}
 
 
+def accepts_gzip(accept_encoding: list[str] | None) -> bool:
+    preferences = {}
+    for entry in ",".join(accept_encoding or ()).split(","):
+        match = GZIP_PREFERENCE.fullmatch(entry.strip())
+        if match:
+            coding, quality = match.groups()
+            preferences[coding.lower()] = float(quality) if quality is not None else 1.0
+    return preferences.get("gzip", preferences.get("*", 0.0)) > 0
+
+
 def list_gold(
     table_name: str, query: sql.Composable, unavailable_detail: str,
-    if_none_match: list[str] | None, *, require_publication: bool = True,
+    if_none_match: list[str] | None, accept_encoding: list[str] | None, *, require_publication: bool = True,
     projection: list[str] | None = None,
 ) -> Response:
-    headers = {}
+    headers = {"Cache-Control": "private", "Vary": "Accept-Encoding, X-API-Key"}
     validators = ",".join(if_none_match or ())
     wildcard = validators.strip() == "*"
     try:
@@ -64,29 +80,33 @@ def list_gold(
             cursor.execute(query)
             # Before publication, the wildcard can match only if the gold query succeeds.
             if wildcard:
-                return Response(status_code=304)
+                return Response(status_code=304, headers=headers)
             rows = cursor.fetchall()
     except UndefinedTable as error:
         raise HTTPException(status_code=503, detail=unavailable_detail) from error
 
     if projection is not None:
         rows = [{column: row[column] for column in projection} for row in rows]
-    return JSONResponse(rows, headers=headers)
+    response = JSONResponse(rows, headers=headers)
+    if accepts_gzip(accept_encoding):
+        headers["Content-Encoding"] = "gzip"
+        return Response(gzip.compress(response.body), headers=headers, media_type=response.media_type)
+    return response
 
 
 @app.get("/grades", dependencies=[Depends(require_role("/grades", "Accès aux grades interdit"))])
-def list_grades(if_none_match: IfNoneMatch = None):
+def list_grades(if_none_match: IfNoneMatch = None, accept_encoding: AcceptEncoding = None):
     return list_gold(
         "grades", SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", "grades")),
-        "Référentiel des grades indisponible", if_none_match, require_publication=False,
+        "Référentiel des grades indisponible", if_none_match, accept_encoding, require_publication=False,
     )
 
 
 @app.get("/unites", dependencies=[Depends(require_role("/unites", "Accès aux unités interdit"))])
-def list_unites(if_none_match: IfNoneMatch = None):
+def list_unites(if_none_match: IfNoneMatch = None, accept_encoding: AcceptEncoding = None):
     return list_gold(
         "unites", SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", "unites")),
-        "Référentiel des unités indisponible", if_none_match,
+        "Référentiel des unités indisponible", if_none_match, accept_encoding,
     )
 
 
@@ -97,6 +117,7 @@ PERSONNELS_FORBIDDEN = "Accès aux personnels interdit"
 def list_personnels(
     role: Annotated[dict, Depends(require_role("/personnels", PERSONNELS_FORBIDDEN))],
     if_none_match: IfNoneMatch = None,
+    accept_encoding: AcceptEncoding = None,
 ):
     projection = role.get("projection")
     if (
@@ -106,5 +127,5 @@ def list_personnels(
         raise HTTPException(status_code=403, detail=PERSONNELS_FORBIDDEN)
     return list_gold(
         "personnels", SELECT_GOLD_PERSONNELS, "Personnels indisponibles",
-        if_none_match, projection=projection,
+        if_none_match, accept_encoding, projection=projection,
     )
