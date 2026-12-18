@@ -65,6 +65,10 @@ Chaque endpoint renvoie le snapshot complet en une seule réponse. Avec `Accept-
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 
+### Démarrer sans accès à Internet
+
+Sur une machine connectée de même architecture que la cible, lancer `just offline-pack`. Transférer `datafan-images.tar` et le checkout de la même révision sur la cible. Après avoir configuré son fichier `.env` comme ci-dessus, lancer `just offline-up`, puis exécuter la commande du pull. Les deux recettes acceptent un chemin d’archive en argument.
+
 ### Rejouer les transformations
 
 Après avoir modifié le fichier `datafan/mappings.json` et sa version, reconstruire l’image (`docker compose build api`) puis rejouer les extraits liés au dernier run silver de la date, sans nouvelle ingestion :
