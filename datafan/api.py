@@ -57,7 +57,7 @@ def accepts_gzip(accept_encoding: list[str] | None) -> bool:
 
 def list_gold(
     table_name: str, query: sql.Composable, unavailable_detail: str,
-    if_none_match: list[str] | None, accept_encoding: list[str] | None, *, require_publication: bool = True,
+    if_none_match: list[str] | None, accept_encoding: list[str] | None, *,
     projection: list[str] | None = None,
 ) -> Response:
     headers = {"Cache-Control": "private", "Vary": "Accept-Encoding, X-API-Key"}
@@ -69,18 +69,14 @@ def list_gold(
             publication = cursor.execute(
                 "SELECT content_hash FROM exploit WHERE table_name = %s", (table_name,)
             ).fetchone()
-            if publication is None and require_publication:
+            if publication is None:
                 raise HTTPException(status_code=503, detail=unavailable_detail)
 
-            if publication is not None:
-                content_hash = publication["content_hash"]
-                headers["ETag"] = f'W/"{content_hash}"'
-                if wildcard or content_hash in ENTITY_TAG.findall(validators):
-                    return Response(status_code=304, headers=headers)
-            cursor.execute(query)
-            # Before publication, the wildcard can match only if the gold query succeeds.
-            if wildcard:
+            content_hash = publication["content_hash"]
+            headers["ETag"] = f'W/"{content_hash}"'
+            if wildcard or content_hash in ENTITY_TAG.findall(validators):
                 return Response(status_code=304, headers=headers)
+            cursor.execute(query)
             rows = cursor.fetchall()
     except UndefinedTable as error:
         raise HTTPException(status_code=503, detail=unavailable_detail) from error
@@ -98,7 +94,7 @@ def list_gold(
 def list_grades(if_none_match: IfNoneMatch = None, accept_encoding: AcceptEncoding = None):
     return list_gold(
         "grades", SELECT_GOLD_REFERENTIEL.format(sql.Identifier("gold", "grades")),
-        "Référentiel des grades indisponible", if_none_match, accept_encoding, require_publication=False,
+        "Référentiel des grades indisponible", if_none_match, accept_encoding,
     )
 
 

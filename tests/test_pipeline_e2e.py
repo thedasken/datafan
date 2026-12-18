@@ -334,13 +334,18 @@ class CompressedSnapshotsEndToEnd(GradesComposeCase):
         )
 
 
-class FirstUnitsPublicationEndToEnd(GradesComposeCase):
-    def test_unites_indisponibles_jusqua_la_premiere_publication(self):
-        key = "cle-factice-unites"
-        grades_key = API_KEYS_BY_GOLD_TABLE["grades"]
-        self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
-        status, _, _ = self.request_snapshot_bytes("/grades", grades_key, if_none_match="*")
-        self.assertEqual(status, 503)
+class FirstPublicationEndToEnd(GradesComposeCase):
+    def assert_snapshots_unavailable(self):
+        for table, key in API_KEYS_BY_GOLD_TABLE.items():
+            for validator in (None, "*"):
+                with self.subTest(table=table, validator=validator):
+                    status, headers, _ = self.request_snapshot_bytes(
+                        f"/{table}", key, if_none_match=validator,
+                    )
+                    self.assertEqual((status, headers["ETag"]), (503, None))
+
+    def test_les_snapshots_attendent_la_premiere_publication(self):
+        self.assert_snapshots_unavailable()
 
         with TemporaryDirectory() as temp_dir:
             sources = copytree(SOURCES, Path(temp_dir) / "sources")
@@ -349,23 +354,20 @@ class FirstUnitsPublicationEndToEnd(GradesComposeCase):
             gouv.write_text(original.replace("Unité un", ""), encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "Ligne Gouv invalide"):
                 self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_snapshot("/unites", key)[0], 503)
-            status, _, _ = self.request_snapshot_bytes("/unites", key, if_none_match="*")
-            self.assertEqual(status, 503)
-            status, headers, body = self.request_snapshot_bytes("/grades", grades_key)
-            self.assertEqual((status, headers["ETag"], json.loads(body)), (200, None, []))
-            self.assert_not_modified("grades", None, validator="*")
+            self.assert_snapshots_unavailable()
 
-            grades_only = "".join(
-                line for line in original.splitlines(keepends=True)
-                if not line.startswith("unite,")
-            )
-            gouv.write_text(grades_only, encoding="utf-8")
+            gouv.write_text("type,code,abreviation,libelle\n", encoding="utf-8")
             (sources / "si_rh.csv").write_text(
                 "nid,code_grade,code_unite,date_debut,date_fin\n", encoding="utf-8"
             )
             self.run_pull(sources, PULL_DATE)
-            self.assertEqual(self.request_snapshot("/unites", key), (200, []))
+            for table, key in API_KEYS_BY_GOLD_TABLE.items():
+                with self.subTest(table=table):
+                    status, headers, body = self.request_snapshot_bytes(f"/{table}", key)
+                    self.assertEqual((status, json.loads(body)), (200, []))
+                    etag = headers["ETag"]
+                    self.assertRegex(etag or "", r'^W/"[a-f0-9]{64}"$')
+                    self.assert_not_modified(table, etag, validator="*")
 
 
 class PersonnelsEndToEnd(GradesComposeCase):
