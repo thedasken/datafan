@@ -38,7 +38,7 @@ L’environnement local comprend SeaweedFS pour le stockage S3, PostgreSQL et l�
      python -m datafan.pipeline --date 2027-01-15 --sources /sources
    curl -fsS -H 'X-API-Key: cle-factice-grades' http://127.0.0.1:8000/grades
    curl -fsS -H 'X-API-Key: cle-factice-unites' http://127.0.0.1:8000/unites
-   curl -fsS -H 'X-API-Key: cle-factice-annuaire' http://127.0.0.1:8000/personnels
+   curl -fsS --compressed -H 'X-API-Key: cle-factice-annuaire' http://127.0.0.1:8000/personnels
    ```
 
    Les réponses contiennent les grades fictifs `G1` et `G2`, les unités fictives `U1` et `U2` et le personnel `d.demo` de grade `G1`, affecté à `U1`. Le même run gold publie les trois tables. Le bronze conserve les trois extraits complets.
@@ -60,6 +60,8 @@ Le silver applique le [mapping versionné](datafan/mappings.json) aux codes SI R
 Les dates utilisent le format `AAAA-MM-JJ`. Une affectation est courante de sa date de début à sa date de fin, toutes deux incluses. Une fin vide indique une affectation sans fin connue. Si plusieurs affectations s’appliquent à la date du pull, celle qui a commencé le plus récemment est retenue.
 
 `GET /personnels` renvoie un tableau trié par `uid` pour les personnels SI RH ayant une correspondance LDAP. Annuaire Démo reçoit les trois colonnes `uid`, `code_grade` et `code_unite`, où `code_unite` vaut `null` en l’absence d’affectation courante. Chaque rôle autorisé sur cet endpoint configure une projection non vide parmi ces colonnes, par exemple `["uid"]`. L’endpoint renvoie `503` jusqu’à sa première publication réussie. Une publication vide renvoie `200` et `[]`.
+
+Chaque endpoint renvoie le snapshot complet en une seule réponse. Avec `Accept-Encoding: gzip`, le corps JSON est compressé et la réponse indique `Content-Encoding: gzip`. Les réponses `200` et `304` portent `Cache-Control: private`. Après publication, elles portent également l’ETag faible du gold. Pour un même endpoint et une même clé d’API, renvoyer cet ETag dans `If-None-Match` permet d’obtenir un `304` sans corps si le snapshot est inchangé.
 
 Les services et leurs paramètres sont définis dans [compose.yml](compose.yml). `just --list` affiche les recettes disponibles dans le [justfile](justfile).
 

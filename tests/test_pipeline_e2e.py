@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 import errno
+import gzip
 import hashlib
 import json
 import os
@@ -109,10 +110,12 @@ class GradesComposeCase(unittest.TestCase):
         status, _, body = self.request_snapshot_bytes(endpoint, key)
         return status, json.loads(body)
 
-    def request_snapshot_bytes(self, endpoint, key, *, if_none_match=None):
+    def request_snapshot_bytes(self, endpoint, key, *, if_none_match=None, accept_encoding=None):
         headers = {"X-API-Key": key} if key is not None else {}
         if if_none_match is not None:
             headers["If-None-Match"] = if_none_match
+        if accept_encoding is not None:
+            headers["Accept-Encoding"] = accept_encoding
         try:
             response = urlopen(Request(f"{self.api}{endpoint}", headers=headers), timeout=10)
         except HTTPError as error:
@@ -277,6 +280,58 @@ class GradesEndToEnd(GradesComposeCase):
                 self.assertIsNone(headers["ETag"])
                 self.assertEqual(set(json.loads(body)), {"detail"})
                 self.assertNotIn(b"d.demo", body)
+
+
+class CompressedSnapshotsEndToEnd(GradesComposeCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        with TemporaryDirectory() as temp_dir:
+            sources = copytree(SOURCES, Path(temp_dir) / "sources")
+            with (sources / "si_rh.csv").open("a", encoding="utf-8") as extract:
+                extract.write("NID-DEMO-002,G2,RH-U2,2027-01-01,\n")
+            with (sources / "ldap.csv").open("a", encoding="utf-8") as extract:
+                extract.write("NID-DEMO-002,e.demo\n")
+            cls.run_pull(sources, PULL_DATE)
+
+    def test_snapshots_gzip_prives_et_conditionnels_selon_le_role(self):
+        hashes = self.query("SELECT json_object_agg(table_name, content_hash) FROM exploit")
+        cases = (
+            ("grades", API_KEYS_BY_GOLD_TABLE["grades"], EXPECTED_GRADES),
+            ("unites", API_KEYS_BY_GOLD_TABLE["unites"], EXPECTED_UNITES),
+            ("personnels", API_KEYS_BY_GOLD_TABLE["personnels"], [
+                {"uid": "d.demo", "code_grade": "G1", "code_unite": "U1"},
+                {"uid": "e.demo", "code_grade": "G2", "code_unite": "U2"},
+            ]),
+            ("personnels", "cle-factice-uid", [{"uid": "d.demo"}, {"uid": "e.demo"}]),
+        )
+        for table, key, expected in cases:
+            with self.subTest(table=table, key=key):
+                etag = f'W/"{hashes[table]}"'
+                status, headers, body = self.request_snapshot_bytes(
+                    f"/{table}", key, accept_encoding="gzip",
+                )
+                self.assertEqual((status, headers["Content-Encoding"], headers["ETag"]), (200, "gzip", etag))
+                self.assertIn("private", {part.strip() for part in headers["Cache-Control"].split(",")})
+                self.assertCountEqual(json.loads(gzip.decompress(body)), expected)
+
+                status, headers, body = self.request_snapshot_bytes(
+                    f"/{table}", key, accept_encoding="gzip", if_none_match=etag,
+                )
+                self.assertEqual((status, headers["ETag"], body), (304, etag, b""))
+                self.assertIn("private", {part.strip() for part in headers["Cache-Control"].split(",")})
+
+    def test_le_client_peut_refuser_gzip_meme_avec_un_joker(self):
+        status, headers, body = self.request_snapshot_bytes(
+            "/grades", API_KEYS_BY_GOLD_TABLE["grades"], accept_encoding="gzip;q=0, *;q=1",
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(headers["Content-Encoding"])
+        self.assertEqual(json.loads(body), EXPECTED_GRADES)
+        self.assertCountEqual(
+            [header.strip().lower() for header in headers["Vary"].split(",")],
+            ["accept-encoding", "x-api-key"],
+        )
 
 
 class FirstUnitsPublicationEndToEnd(GradesComposeCase):
