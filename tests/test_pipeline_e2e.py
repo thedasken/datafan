@@ -313,7 +313,7 @@ class CompressedSnapshotsEndToEnd(GradesComposeCase):
                 )
                 self.assertEqual((status, headers["Content-Encoding"], headers["ETag"]), (200, "gzip", etag))
                 self.assertIn("private", {part.strip() for part in headers["Cache-Control"].split(",")})
-                self.assertCountEqual(json.loads(gzip.decompress(body)), expected)
+                self.assertEqual(json.loads(gzip.decompress(body)), expected)
 
                 status, headers, body = self.request_snapshot_bytes(
                     f"/{table}", key, accept_encoding="gzip", if_none_match=etag,
